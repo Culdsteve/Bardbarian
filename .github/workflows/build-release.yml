@@ -187,6 +187,8 @@ jobs:
   # ---------------------------------------------------------------------------
   release:
     needs: [linux, windows, macos]
+    # publish whatever built; the macOS .pkg is added once a macOS runner is available
+    if: ${{ always() }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -194,12 +196,14 @@ jobs:
         with:
           path: artifacts
       - name: Collect files
+        if: needs.linux.result == 'success' && needs.windows.result == 'success'
         run: |
           mkdir -p upload
           find artifacts -type f -exec cp {} upload/ \;
           (cd upload && sha256sum * > SHA256SUMS.txt)
           ls -l upload
       - name: Publish GitHub release
+        if: needs.linux.result == 'success' && needs.windows.result == 'success'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}

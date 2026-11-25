@@ -4,7 +4,7 @@
 | File | What it is |
 |---|---|
 | `Bardbarian-Orchestra-1.0.0-Windows-x64-Setup*.exe` | Windows installer: VST3, standalone app, renderer |
-| `Bardbarian-Orchestra-1.0.0-macOS-Universal*.pkg` | macOS installer: VST3, AU, standalone app (Apple Silicon and Intel) |
+| `Bardbarian-Orchestra-1.0.0-macOS-Universal*.pkg` | macOS installer: VST3, AU, standalone app (Apple Silicon and Intel). Added once a macOS runner is available to this repository |
 | `Bardbarian-Orchestra-1.0.0-Linux-x64.tar.gz` | Linux: VST3, standalone, renderer, `install.sh` |
 | `Bardbarian_IronOath_Dm_110bpm.mid` | The cue: Type 1 MIDI, 480 PPQ, 4 tracks, channels 1 to 5 |
 | `01`–`06` `*.wav` / `*.mp3` | Demos rendered by the plugin engine (48 kHz / 24-bit WAV and 320 kbps MP3) |
