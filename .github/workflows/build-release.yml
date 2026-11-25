@@ -1,0 +1,211 @@
+name: Build, render demos and release
+
+on:
+  push:
+    branches: ["main", "claude/**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  APP_VERSION: "1.0.0"
+  RELEASE_TAG: "v1.0.0"
+  CUE: midi/Bardbarian_IronOath_Dm_110bpm.mid
+
+jobs:
+  # ---------------------------------------------------------------------------
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxext-dev libxcomposite-dev libfreetype-dev libfontconfig1-dev \
+            libgl1-mesa-dev libcurl4-openssl-dev ffmpeg python3-pip
+          pip3 install mido
+      - name: Regenerate MIDI cue and check it matches the committed file
+        run: |
+          python3 midi/generate_cue.py /tmp/cue.mid
+          cmp /tmp/cue.mid "$CUE"
+      - name: Configure & build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release
+      - name: Validate VST3 with pluginval
+        run: |
+          sudo apt-get install -y xvfb
+          curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Linux.zip
+          unzip -q pv.zip
+          xvfb-run -a ./pluginval --strictness-level 8 --validate-in-process --timeout-ms 600000 \
+            "build/Bardbarian_artefacts/Release/VST3/Bardbarian Orchestra.vst3"
+      - name: Render audio demos
+        run: |
+          bash tools/render_demos.sh build/bardrender_artefacts/Release/bardrender "$CUE" demos
+      - name: Package Linux tarball
+        run: |
+          D="Bardbarian-Orchestra-${APP_VERSION}-Linux-x64"
+          mkdir -p "dist/$D"
+          cp -R "build/Bardbarian_artefacts/Release/VST3/Bardbarian Orchestra.vst3" "dist/$D/"
+          cp "build/Bardbarian_artefacts/Release/Standalone/Bardbarian Orchestra" "dist/$D/"
+          cp build/bardrender_artefacts/Release/bardrender "dist/$D/"
+          cp "$CUE" README.md LICENSE "dist/$D/"
+          cp packaging/linux/install.sh "dist/$D/"
+          chmod +x "dist/$D/install.sh"
+          tar -C dist -czf "dist/$D.tar.gz" "$D"
+          rm -rf "dist/$D"
+          cp "$CUE" dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demos
+          path: demos/*
+
+  # ---------------------------------------------------------------------------
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure & build
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          cmake --build build --config Release --parallel
+      - name: Stage files
+        shell: bash
+        run: |
+          S=stage/windows
+          mkdir -p "$S"
+          cp -R "build/Bardbarian_artefacts/Release/VST3/Bardbarian Orchestra.vst3" "$S/"
+          cp "build/Bardbarian_artefacts/Release/Standalone/Bardbarian Orchestra.exe" "$S/"
+          cp build/bardrender_artefacts/Release/bardrender.exe "$S/"
+          cp "$CUE" README.md "$S/"
+          cp LICENSE "$S/LICENSE.txt"
+      - name: Import code-signing certificate
+        id: cert
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          PFX_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if ($env:PFX_B64) {
+            [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String($env:PFX_B64))
+            "signed=true" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Output "::warning::WINDOWS_CERT_PFX_BASE64 not set - building an UNSIGNED installer"
+            "signed=false" >> $env:GITHUB_OUTPUT
+          }
+      - name: Sign binaries
+        if: steps.cert.outputs.signed == 'true'
+        shell: pwsh
+        env:
+          PFX_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          $files = @("stage\windows\Bardbarian Orchestra.exe", "stage\windows\bardrender.exe") + (Get-ChildItem -Recurse "stage\windows\Bardbarian Orchestra.vst3" -Filter *.vst3 -File | ForEach-Object FullName)
+          foreach ($f in $files) { & $signtool.FullName sign /f "$env:RUNNER_TEMP\cert.pfx" /p $env:PFX_PASS /fd sha256 /tr http://timestamp.digicert.com /td sha256 $f; if ($LASTEXITCODE) { exit 1 } }
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $suffix = if ("${{ steps.cert.outputs.signed }}" -eq "true") { "" } else { "-unsigned" }
+          $base = "Bardbarian-Orchestra-$env:APP_VERSION-Windows-x64-Setup$suffix"
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            $env:Path += ";C:\Program Files (x86)\Inno Setup 6"
+            if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress; $env:Path += ";C:\Program Files (x86)\Inno Setup 6" }
+          }
+          iscc /DAppVersion=$env:APP_VERSION /DSourceDir="$PWD\stage\windows" /DOutputDir="$PWD\dist" /DOutputBase=$base packaging\windows\installer.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Sign installer
+        if: steps.cert.outputs.signed == 'true'
+        shell: pwsh
+        env:
+          PFX_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          Get-ChildItem dist\*.exe | ForEach-Object { & $signtool.FullName sign /f "$env:RUNNER_TEMP\cert.pfx" /p $env:PFX_PASS /fd sha256 /tr http://timestamp.digicert.com /td sha256 $_.FullName; if ($LASTEXITCODE) { exit 1 } }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.exe
+
+  # ---------------------------------------------------------------------------
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure & build (Universal arm64 + x86_64)
+        run: |
+          cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          cmake --build build --config Release --parallel 4 -- -quiet
+          lipo -info "build/Bardbarian_artefacts/Release/VST3/Bardbarian Orchestra.vst3/Contents/MacOS/Bardbarian Orchestra"
+      - name: Import Developer ID certificates
+        id: cert
+        env:
+          APP_P12: ${{ secrets.MACOS_CERT_APP_P12_BASE64 }}
+          INST_P12: ${{ secrets.MACOS_CERT_INSTALLER_P12_BASE64 }}
+          P12_PASS: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          if [ -n "$APP_P12" ] && [ -n "$INST_P12" ]; then
+            KC="$RUNNER_TEMP/build.keychain-db"; KCP="$(uuidgen)"
+            security create-keychain -p "$KCP" "$KC"
+            security set-keychain-settings -lut 21600 "$KC"
+            security unlock-keychain -p "$KCP" "$KC"
+            echo "$APP_P12"  | base64 --decode > "$RUNNER_TEMP/app.p12"
+            echo "$INST_P12" | base64 --decode > "$RUNNER_TEMP/inst.p12"
+            security import "$RUNNER_TEMP/app.p12"  -k "$KC" -P "$P12_PASS" -T /usr/bin/codesign -T /usr/bin/productbuild
+            security import "$RUNNER_TEMP/inst.p12" -k "$KC" -P "$P12_PASS" -T /usr/bin/codesign -T /usr/bin/productbuild
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$KCP" "$KC"
+            security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build .pkg
+        env:
+          MACOS_DEV_ID_APP: ${{ secrets.MACOS_DEV_ID_APP }}
+          MACOS_DEV_ID_INSTALLER: ${{ secrets.MACOS_DEV_ID_INSTALLER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          mkdir -p dist extras
+          cp "$CUE" README.md extras/
+          SUFFIX=""
+          if [ "${{ steps.cert.outputs.signed }}" != "true" ]; then SUFFIX="-unsigned"; unset MACOS_DEV_ID_APP MACOS_DEV_ID_INSTALLER; fi
+          bash packaging/macos/build_pkg.sh build/Bardbarian_artefacts/Release "$APP_VERSION" \
+               "dist/Bardbarian-Orchestra-${APP_VERSION}-macOS-Universal${SUFFIX}.pkg" extras
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*.pkg
+
+  # ---------------------------------------------------------------------------
+  release:
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Collect files
+        run: |
+          mkdir -p upload
+          find artifacts -type f -exec cp {} upload/ \;
+          (cd upload && sha256sum * > SHA256SUMS.txt)
+          ls -l upload
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: "Bardbarian Orchestra ${{ env.APP_VERSION }}"
+          body_path: packaging/RELEASE_NOTES.md
+          files: upload/*
+          make_latest: true
+          fail_on_unmatched_files: true
