@@ -5,4 +5,5 @@ demos/
 stage/
 *.wav
 *.mp3
+!docs/audio/*.mp3
 .DS_Store

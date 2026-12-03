@@ -1,28 +1,31 @@
 #!/usr/bin/env bash
-# Renders the six audio demos through the Bardbarian engine (48 kHz / 24-bit WAV + 320 kbps MP3).
-#   tools/render_demos.sh <path-to-bardrender> <cue.mid> [out-dir] [preset]
+# Renders the example loops with bardgen: one per style, MIDI + MP3 (+ WAV with --wav).
+#   tools/render_demos.sh <path-to-bardgen> [out-dir] [--wav] [--kbps N]
 set -euo pipefail
-
-R="${1:?path to bardrender}"
-MID="${2:?path to MIDI cue}"
-OUT="${3:-demos}"
-PRESET="${4:-Conan-Style Full Orchestra}"
+G="${1:?path to bardgen}"
+OUT="${2:-demos}"
+shift $(( $# >= 2 ? 2 : 1 ))
+WAV=0; KBPS=192
+while [ $# -gt 0 ]; do
+  case "$1" in --wav) WAV=1 ;; --kbps) KBPS="$2"; shift ;; esac; shift
+done
 mkdir -p "$OUT"
 
-render() { "$R" --midi "$MID" --preset "$PRESET" --rate 48000 --bits 24 "$@"; }
-
-# 1. One 8-bar loop, loop-ready: the warm-up pass's reverb/timpani tails wrap into
-#    the start, so the file repeats seamlessly when looped in a game engine.
-render --out "$OUT/01_Full_Mix_1x_Loop.wav" --loop-ready
-# 2. Four passes back-to-back (cold start), then the natural hall tail.
-render --out "$OUT/02_Full_Mix_4x_Loop.wav" --loops 4 --tail 4
-# 3-6. Section solos: one pass from a cold start plus the natural tail.
-render --out "$OUT/03_French_Horns_Solo.wav"      --solo horns    --tail 3
-render --out "$OUT/04_Trumpets_Solo.wav"          --solo trumpets --tail 3
-render --out "$OUT/05_Trombones_Tuba_Solo.wav"    --solo lowbrass --tail 3
-render --out "$OUT/06_Timpani_Solo.wav"           --solo timpani  --tail 3
-
-for f in "$OUT"/*.wav; do
-  ffmpeg -nostdin -loglevel error -y -i "$f" -c:a libmp3lame -b:a 320k -ar 48000 "${f%.wav}.mp3"
-done
+# name | style | key | length (s) | seed | preset (optional)
+while IFS='|' read -r name style key len seed preset; do
+  [ -z "$name" ] && continue
+  args=(--style "$style" --key "$key" --length "$len" --seed "$seed" --kbps "$KBPS"
+        --mid "$OUT/$name.mid" --mp3 "$OUT/$name.mp3")
+  [ "$WAV" = 1 ] && args+=(--wav "$OUT/$name.wav")
+  [ -n "$preset" ] && args+=(--preset "$preset")
+  "$G" "${args[@]}"
+done <<'LIST'
+01_Forge_March_Gm|forge|G|60|1982|
+02_Riders_of_Wrath_Dm|wrath|D|45|666|
+03_Wheel_of_Toil_Am|wheel|A|60|7|
+04_Steel_Fanfare_Gm|fanfare|G|45|24|
+05_Tender_Oath_Dm|tender|D|45|5|Tender Chamber
+06_Funeral_Pyre_Cm|pyre|C|60|9|
+07_Hyborian_Battle_Em|battle|E|30|13|Forged Steel (gritty)
+LIST
 ls -l "$OUT"

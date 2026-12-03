@@ -13,7 +13,7 @@ ART="${1:?artefacts dir}"
 VERSION="${2:?version}"
 OUT_PKG="${3:?output pkg path}"
 EXTRAS="${4:?extras dir}"
-NAME="Bardbarian Orchestra"
+NAME="Bardbarian"
 
 STAGE="$(mktemp -d)"
 mkdir -p "$STAGE/vst3" "$STAGE/au" "$STAGE/app" "$STAGE/extras" "$STAGE/pkgs"
@@ -41,11 +41,11 @@ component_pkg() { # root install-location identifier output
   pkgbuild --root "$root" --component-plist "$plist" --install-location "$loc" \
            --identifier "$id" --version "$VERSION" "$out"
 }
-component_pkg "$STAGE/vst3" "/Library/Audio/Plug-Ins/VST3"       com.bardbarian.orchestra.vst3 "$STAGE/pkgs/vst3.pkg"
-component_pkg "$STAGE/au"   "/Library/Audio/Plug-Ins/Components" com.bardbarian.orchestra.au   "$STAGE/pkgs/au.pkg"
-component_pkg "$STAGE/app"  "/Applications"                      com.bardbarian.orchestra.app  "$STAGE/pkgs/app.pkg"
+component_pkg "$STAGE/vst3" "/Library/Audio/Plug-Ins/VST3"       com.bardbarian.synth.vst3 "$STAGE/pkgs/vst3.pkg"
+component_pkg "$STAGE/au"   "/Library/Audio/Plug-Ins/Components" com.bardbarian.synth.au   "$STAGE/pkgs/au.pkg"
+component_pkg "$STAGE/app"  "/Applications"                      com.bardbarian.synth.app  "$STAGE/pkgs/app.pkg"
 pkgbuild --root "$STAGE/extras" --install-location "/Users/Shared/Bardbarian" \
-         --identifier com.bardbarian.orchestra.extras --version "$VERSION" "$STAGE/pkgs/extras.pkg"
+         --identifier com.bardbarian.synth.extras --version "$VERSION" "$STAGE/pkgs/extras.pkg"
 
 cat > "$STAGE/distribution.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
@@ -56,14 +56,14 @@ cat > "$STAGE/distribution.xml" <<EOF
   <choices-outline>
     <line choice="vst3"/><line choice="au"/><line choice="app"/><line choice="extras"/>
   </choices-outline>
-  <choice id="vst3" title="VST3 plugin"><pkg-ref id="com.bardbarian.orchestra.vst3"/></choice>
-  <choice id="au" title="Audio Unit plugin"><pkg-ref id="com.bardbarian.orchestra.au"/></choice>
-  <choice id="app" title="Standalone application"><pkg-ref id="com.bardbarian.orchestra.app"/></choice>
-  <choice id="extras" title="Demo MIDI cue and README (/Users/Shared/Bardbarian)"><pkg-ref id="com.bardbarian.orchestra.extras"/></choice>
-  <pkg-ref id="com.bardbarian.orchestra.vst3" version="$VERSION">vst3.pkg</pkg-ref>
-  <pkg-ref id="com.bardbarian.orchestra.au" version="$VERSION">au.pkg</pkg-ref>
-  <pkg-ref id="com.bardbarian.orchestra.app" version="$VERSION">app.pkg</pkg-ref>
-  <pkg-ref id="com.bardbarian.orchestra.extras" version="$VERSION">extras.pkg</pkg-ref>
+  <choice id="vst3" title="VST3 plugin"><pkg-ref id="com.bardbarian.synth.vst3"/></choice>
+  <choice id="au" title="Audio Unit plugin"><pkg-ref id="com.bardbarian.synth.au"/></choice>
+  <choice id="app" title="Standalone application"><pkg-ref id="com.bardbarian.synth.app"/></choice>
+  <choice id="extras" title="Example MIDI loops and README (/Users/Shared/Bardbarian)"><pkg-ref id="com.bardbarian.synth.extras"/></choice>
+  <pkg-ref id="com.bardbarian.synth.vst3" version="$VERSION">vst3.pkg</pkg-ref>
+  <pkg-ref id="com.bardbarian.synth.au" version="$VERSION">au.pkg</pkg-ref>
+  <pkg-ref id="com.bardbarian.synth.app" version="$VERSION">app.pkg</pkg-ref>
+  <pkg-ref id="com.bardbarian.synth.extras" version="$VERSION">extras.pkg</pkg-ref>
 </installer-gui-script>
 EOF
 

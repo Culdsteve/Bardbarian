@@ -1,5 +1,5 @@
-// Bardbarian Orchestra - synthesis engine
-// Everything here is synthesized from oscillators, filters and resonators: no samples.
+// Bardbarian - hybrid orchestral synthesis engine
+// Everything here is synthesized from oscillators, filters, resonators and noise: no samples.
 
 #include "OrchestraEngine.h"
 
@@ -68,9 +68,10 @@ inline float polyBlep (float t, float dt)
 }
 
 // ===========================================================================
-// BRASS
+// HYBRID VOICE SECTIONS: virtual-analog unison -> resonant filters -> formant bank
+// (brass, strings, woodwinds, choir)
 // ===========================================================================
-struct BrassPreset
+struct HybridPreset
 {
     int unison;
     float detuneCents;      // total spread across unison voices
@@ -87,28 +88,51 @@ struct BrassPreset
     float drive;
     float stereoSpread;
     float outputGain;
+    // choir / formant extensions
+    float dryLevel;         // level of the filtered source next to the formant bank
+    bool vowelMode;         // formants follow the vowel table (CC20) instead of fixed values
+    float formantGain3;     // third formant (vowel mode)
+    float consonantHz;      // band of the consonant noise burst (vowel mode)
 };
 
 // Horns: dark, round.  Trumpets: bright, edgy.  Trombones: buzzy.  Tuba: deep, soft-edged.
-const BrassPreset kBrass[4] = {
-    // unison det  drift saw   pulse pw    harm  envOct res   f1    f2     fQ   fg1  fg2  breath bFreq  att  dec  sus  rel  scoop blat bOct vib  vHz  drive spread gain
-    {  5,     16.f, 4.f, 0.85f, 0.25f, 0.42f, 3.2f, 1.6f, 0.75f, 400.f, 1000.f, 2.2f, 1.1f, 0.5f, 0.040f, 1800.f, 95.f, 260.f, 0.86f, 260.f, 90.f, 0.25f, 1.0f, 5.f, 4.9f, 1.3f, 0.55f, 0.80f },
-    {  3,     10.f, 3.f, 0.70f, 0.55f, 0.30f, 7.5f, 2.0f, 0.95f, 1250.f, 2700.f, 2.6f, 1.0f, 1.0f, 0.030f, 3600.f, 40.f, 180.f, 0.80f, 150.f, 70.f, 0.45f, 1.4f, 7.f, 5.6f, 2.2f, 0.45f, 1.15f },
-    {  4,     12.f, 3.f, 0.60f, 0.70f, 0.22f, 5.0f, 1.8f, 1.15f, 520.f, 1350.f, 2.8f, 1.2f, 1.1f, 0.035f, 2400.f, 60.f, 220.f, 0.84f, 190.f, 80.f, 0.55f, 1.3f, 3.f, 5.0f, 3.2f, 0.35f, 0.50f },
-    {  3,      9.f, 2.f, 0.90f, 0.20f, 0.45f, 2.6f, 1.3f, 0.70f, 230.f, 620.f,  1.8f, 1.2f, 0.4f, 0.030f, 900.f,  80.f, 300.f, 0.88f, 240.f, 60.f, 0.20f, 0.8f, 2.f, 4.5f, 1.2f, 0.20f, 0.78f },
+// Strings: wide unison, bow noise.  Choir: vowel formants + consonant bark.  Oboe: nasal reed.  Flute: airy.
+const HybridPreset kHybrid[] = {
+    // unison det  drift saw   pulse  pw    harm  envOct res    f1     f2      fQ    fg1   fg2   breath  bFreq   att    dec    sus    rel    scoop blat  bOct vib  vHz  drive spread gain   dry  vowel fg3  consHz
+    {  5,    16.f, 4.f, 0.85f, 0.25f, 0.42f, 3.2f, 1.6f, 0.75f, 400.f, 1000.f, 2.2f, 1.1f, 0.5f, 0.040f, 1800.f, 95.f,  260.f, 0.86f, 260.f, 90.f, 0.25f, 1.0f, 5.f, 4.9f, 1.3f, 0.55f, 0.80f, 1.0f, false, 0.f, 0.f },   // horns
+    {  3,    10.f, 3.f, 0.70f, 0.55f, 0.30f, 7.5f, 2.0f, 0.95f, 1250.f, 2700.f, 2.6f, 1.0f, 1.0f, 0.030f, 3600.f, 40.f,  180.f, 0.80f, 150.f, 70.f, 0.45f, 1.4f, 7.f, 5.6f, 2.2f, 0.45f, 1.15f, 1.0f, false, 0.f, 0.f },   // trumpets
+    {  4,    12.f, 3.f, 0.60f, 0.70f, 0.22f, 5.0f, 1.8f, 1.15f, 520.f, 1350.f, 2.8f, 1.2f, 1.1f, 0.035f, 2400.f, 60.f,  220.f, 0.84f, 190.f, 80.f, 0.55f, 1.3f, 3.f, 5.0f, 3.2f, 0.35f, 0.50f, 1.0f, false, 0.f, 0.f },   // trombones
+    {  3,     9.f, 2.f, 0.90f, 0.20f, 0.45f, 2.6f, 1.3f, 0.70f, 230.f, 620.f,  1.8f, 1.2f, 0.4f, 0.030f, 900.f,  80.f,  300.f, 0.88f, 240.f, 60.f, 0.20f, 0.8f, 2.f, 4.5f, 1.2f, 0.20f, 0.78f, 1.0f, false, 0.f, 0.f },   // tuba
+    HybridPreset {}, // timpani (modal)
+    {  6,    14.f, 5.f, 1.00f, 0.12f, 0.50f, 4.5f, 1.1f, 0.70f, 260.f, 1150.f, 1.6f, 0.7f, 0.4f, 0.022f, 2600.f, 55.f,  260.f, 0.92f, 260.f, 12.f, 0.22f, 0.7f, 6.f, 5.2f, 1.1f, 0.60f, 0.62f, 1.0f, false, 0.f, 0.f },   // low strings
+    {  7,    18.f, 5.f, 1.00f, 0.10f, 0.50f, 6.0f, 1.2f, 0.70f, 450.f, 2600.f, 1.6f, 0.6f, 0.5f, 0.020f, 3800.f, 85.f,  300.f, 0.92f, 320.f, 10.f, 0.18f, 0.8f, 9.f, 5.3f, 1.1f, 0.85f, 0.50f, 1.0f, false, 0.f, 0.f },   // high strings
+    {  6,    22.f, 6.f, 0.80f, 0.40f, 0.35f, 9.0f, 0.8f, 0.60f, 700.f, 1220.f, 5.0f, 1.0f, 0.6f, 0.050f, 4200.f, 120.f, 400.f, 0.90f, 380.f, 15.f, 0.90f, 0.0f, 16.f, 5.4f, 1.2f, 0.90f, 0.62f, 0.10f, true, 0.35f, 4300.f }, // choir
+    {  1,     0.f, 2.f, 0.30f, 0.90f, 0.20f, 6.0f, 1.4f, 1.10f, 1100.f, 2900.f, 2.5f, 1.2f, 0.8f, 0.030f, 2500.f, 45.f,  200.f, 0.85f, 140.f, 25.f, 0.10f, 0.6f, 14.f, 5.2f, 1.6f, 0.00f, 0.55f, 1.0f, false, 0.f, 0.f },   // oboe
+    HybridPreset {}, // percussion (modal)
+    {  1,     0.f, 2.f, 0.25f, 0.15f, 0.50f, 2.2f, 1.6f, 0.70f, 800.f, 2200.f, 1.5f, 0.3f, 0.2f, 0.120f, 2800.f, 70.f,  200.f, 0.90f, 160.f, 15.f, 0.05f, 0.4f, 10.f, 5.0f, 1.0f, 0.00f, 3.40f, 1.0f, false, 0.f, 0.f },   // flute
+};
+
+// Vowel formant table (F1, F2, F3 in Hz, mixed-voice averages): A E I O U
+const float kVowels[5][3] = {
+    { 700.f, 1220.f, 2600.f },
+    { 450.f, 1900.f, 2550.f },
+    { 300.f, 2200.f, 2950.f },
+    { 460.f,  800.f, 2830.f },
+    { 330.f,  700.f, 2530.f },
 };
 
 struct ChannelState
 {
     float cc1 = 100.0f / 127.0f, cc7 = 100.0f / 127.0f, cc11 = 1.0f;
+    int vowel = 0;
     // smoothed
     float sCc1 = cc1, sCc7 = cc7, sCc11 = cc11;
-    void resetControllers() { cc1 = 100.0f / 127.0f; cc7 = 100.0f / 127.0f; cc11 = 1.0f; }
+    void resetControllers() { cc1 = 100.0f / 127.0f; cc7 = 100.0f / 127.0f; cc11 = 1.0f; vowel = 0; }
 };
 
-struct BrassVoice
+struct HybridVoice
 {
-    static constexpr int kMaxUnison = 5;
+    static constexpr int kMaxUnison = 8;
     bool active = false, released = false;
     int note = 0;
     float vel01 = 0, velAmp = 0;
@@ -124,19 +148,20 @@ struct BrassVoice
     float gainL[kMaxUnison] {}, gainR[kMaxUnison] {};
     float driftPhase[kMaxUnison] {}, driftRate[kMaxUnison] {};
 
-    Svf lp1[2], lp2[2], f1[2], f2[2];
+    Svf lp1[2], lp2[2], f1[2], f2[2], f3[2];
     Svf breathBp, blatBp;
     float timeSec = 0;
     float blatEnv = 0, scoopEnv = 0;
+    float formant[3] {}, formantTarget[3] {};
     float dcL = 0, dcR = 0, dcInL = 0, dcInR = 0;
 };
 
-class BrassSection
+class HybridSection
 {
 public:
     void prepare (int presetIndex, float sampleRate, uint32_t seed)
     {
-        pre = &kBrass[presetIndex];
+        pre = &kHybrid[presetIndex];
         sr = sampleRate;
         rngSeed = seed;
         reset();
@@ -144,7 +169,7 @@ public:
 
     void reset()
     {
-        for (auto& v : voices) v = BrassVoice();
+        for (auto& v : voices) v = HybridVoice();
         rng.seed (rngSeed);
         ch = ChannelState();
         ageCounter = 0;
@@ -155,7 +180,7 @@ public:
 
     void noteOn (int note, int velocity)
     {
-        BrassVoice* v = nullptr;
+        HybridVoice* v = nullptr;
         for (auto& x : voices) if (x.active && x.note == note) { v = &x; break; }       // retrigger same pitch
         if (! v) for (auto& x : voices) if (! x.active) { v = &x; break; }
         if (! v)
@@ -189,7 +214,6 @@ public:
         for (int i = 0; i < n; i += kCtrl)
         {
             const int len = std::min (kCtrl, n - i);
-            // advance controller smoothing at control rate
             for (int k = 0; k < len; ++k)
             {
                 ch.sCc1 += (ch.cc1 - ch.sCc1) * ccSmooth;
@@ -202,31 +226,39 @@ public:
     }
 
 private:
-    static constexpr int kVoices = 12;
+    static constexpr int kVoices = 16;
     static constexpr int kCtrl = 16;
 
-    void startVoice (BrassVoice& v, int note, int velocity)
+    void vowelFormants (int note, int vowel, float* out) const
+    {
+        const auto& f = kVowels[std::max (0, std::min (4, vowel))];
+        // lower voices have slightly lower formants (basses vs sopranos)
+        const float reg = std::pow (2.0f, clampf ((float) (note - 60) / 12.0f, -1.5f, 1.5f) * 0.12f);
+        for (int k = 0; k < 3; ++k) out[k] = f[k] * reg;
+    }
+
+    void startVoice (HybridVoice& v, int note, int velocity)
     {
         const bool retrigger = v.active && v.note == note;
         const float prevEnv = retrigger ? v.env : 0.0f;
         if (! retrigger)
         {
-            v = BrassVoice();
+            v = HybridVoice();
             // per-pitch deterministic unison layout: a repeated loop sounds the same every pass
-            Rng rng;
-            rng.seed (rngSeed ^ ((uint32_t) note * 2654435761u));
-            const int N = pre->unison;
+            Rng r;
+            r.seed (rngSeed ^ ((uint32_t) note * 2654435761u));
+            const int N = std::max (1, pre->unison);
             for (int u = 0; u < N; ++u)
             {
-                v.phase[u] = rng.uni();
+                v.phase[u] = r.uni();
                 const float pos = N > 1 ? (float) u / (float) (N - 1) * 2.0f - 1.0f : 0.0f;
-                v.detune[u] = pos * 0.5f * pre->detuneCents + rng.next() * 1.5f;
+                v.detune[u] = pos * 0.5f * pre->detuneCents + r.next() * 1.5f;
                 const float pan = clampf (pos * pre->stereoSpread, -1.0f, 1.0f);
                 const float a = (pan + 1.0f) * 0.25f * kPi;
                 v.gainL[u] = std::cos (a) / std::sqrt ((float) N);
                 v.gainR[u] = std::sin (a) / std::sqrt ((float) N);
-                v.driftPhase[u] = rng.uni();
-                v.driftRate[u] = 0.08f + 0.25f * rng.uni();
+                v.driftPhase[u] = r.uni();
+                v.driftRate[u] = 0.08f + 0.25f * r.uni();
             }
         }
         v.active = true;
@@ -239,6 +271,12 @@ private:
         v.timeSec = 0;
         v.stage = 0;
         v.env = prevEnv;
+
+        if (pre->vowelMode)
+        {
+            vowelFormants (note, ch.vowel, v.formantTarget);
+            if (! retrigger) for (int k = 0; k < 3; ++k) v.formant[k] = v.formantTarget[k];
+        }
 
         const float atkMul = std::pow (2.0f, (params.attack - 0.5f) * 4.0f);
         const float relMul = std::pow (2.0f, (params.release - 0.5f) * 3.0f);
@@ -257,15 +295,15 @@ private:
         }
         else
         {
-            v.blatEnv = 0.0f;
-            v.scoopEnv = 0.18f; // tiny natural lip scoop on every attack
+            v.blatEnv = pre->vowelMode ? 0.35f * v.vel01 : 0.0f;   // choir: soft consonant on every syllable
+            v.scoopEnv = 0.18f; // tiny natural scoop on every attack
         }
     }
 
-    void renderVoice (BrassVoice& v, float* L, float* R, int n)
+    void renderVoice (HybridVoice& v, float* L, float* R, int n)
     {
-        const BrassPreset& p = *pre;
-        const int N = p.unison;
+        const HybridPreset& p = *pre;
+        const int N = std::max (1, p.unison);
         const float noteHz = midiToHz ((float) v.note);
 
         // ---------- control-rate computations ----------
@@ -282,39 +320,61 @@ private:
             v.lp2[s].set (fc * 1.35f, 0.6f, sr);
         }
         const float fShift = std::pow (2.0f, (cc1 - 0.6f) * 0.45f + (params.brightness - 0.5f) * 0.3f + 0.15f * v.blatEnv);
-        for (int s = 0; s < 2; ++s)
+        if (p.vowelMode)
         {
-            v.f1[s].set (p.formant1 * fShift, p.formantQ, sr);
-            v.f2[s].set (p.formant2 * fShift, p.formantQ, sr);
+            const float glide = 1.0f - onePoleCoef (0.045f, sr / (float) n);
+            for (int k = 0; k < 3; ++k) v.formant[k] += (v.formantTarget[k] - v.formant[k]) * glide;
+            const float vShift = std::pow (2.0f, (params.brightness - 0.5f) * 0.2f);
+            for (int s = 0; s < 2; ++s)
+            {
+                v.f1[s].set (v.formant[0] * vShift, p.formantQ, sr);
+                v.f2[s].set (v.formant[1] * vShift, p.formantQ * 1.3f, sr);
+                v.f3[s].set (v.formant[2] * vShift, p.formantQ * 1.6f, sr);
+            }
+            v.blatBp.set (p.consonantHz, 1.4f, sr);
+        }
+        else
+        {
+            for (int s = 0; s < 2; ++s)
+            {
+                v.f1[s].set (p.formant1 * fShift, p.formantQ, sr);
+                v.f2[s].set (p.formant2 * fShift, p.formantQ, sr);
+            }
+            v.blatBp.set (std::min (noteHz * 5.0f, 5000.0f), 1.8f, sr);
         }
         v.breathBp.set (p.breathFreq * fShift, 1.2f, sr);
-        v.blatBp.set (std::min (noteHz * 5.0f, 5000.0f), 1.8f, sr);
 
         // vibrato (delayed onset) and scoop are evaluated at control rate
+        const float vibDepth = p.vibratoCents * params.vibrato * 2.0f;
         float vib = 0.0f;
-        if (v.timeSec > 0.35f && ! v.released)
+        if (v.timeSec > 0.3f && ! v.released)
         {
-            const float fade = clampf ((v.timeSec - 0.35f) / 0.5f, 0.0f, 1.0f);
-            vib = p.vibratoCents * fade * std::sin (kTwoPi * p.vibratoHz * v.timeSec);
+            const float fade = clampf ((v.timeSec - 0.3f) / 0.5f, 0.0f, 1.0f);
+            vib = vibDepth * fade * std::sin (kTwoPi * p.vibratoHz * v.timeSec);
         }
         const float scoop = -p.scoopCents * v.scoopEnv;
+        const float ensembleMul = std::pow (2.0f, (params.ensemble - 0.5f) * 2.6f);
 
         const float loud = std::pow (ch.sCc11, 1.6f) * ch.sCc7 * ch.sCc7 * (0.65f + 0.35f * cc1);
         const float levelGain = p.outputGain * v.velAmp * loud;
 
-        float inc[BrassVoice::kMaxUnison];
+        float inc[HybridVoice::kMaxUnison];
         for (int u = 0; u < N; ++u)
         {
             v.driftPhase[u] += v.driftRate[u] * (float) n / sr;
             if (v.driftPhase[u] >= 1.0f) v.driftPhase[u] -= 1.0f;
             const float drift = p.driftCents * std::sin (kTwoPi * v.driftPhase[u]);
-            const float cents = v.detune[u] + drift + vib + scoop;
-            inc[u] = noteHz * std::pow (2.0f, cents / 1200.0f) / sr;
+            const float cents = (v.detune[u] + drift) * ensembleMul + vib + scoop;
+            inc[u] = std::min (0.45f, noteHz * std::pow (2.0f, cents / 1200.0f) / sr);
         }
 
+        const float toneShift = params.tone - 0.5f;   // -0.5 .. 0.5
+        const float sawLevel = p.sawLevel * clampf (1.0f - toneShift * 1.2f, 0.0f, 2.0f);
+        const float pulseLevel = p.pulseLevel * clampf (1.0f + toneShift * 1.6f, 0.0f, 2.0f) + std::max (0.0f, toneShift) * 0.3f;
+
         const float scoopDecay = onePoleCoef (0.028f, sr);
-        const float blatDecay = onePoleCoef (0.065f, sr);
-        const float drive = p.drive * (1.0f + 1.2f * v.blatEnv) * (0.6f + 0.6f * dyn);
+        const float blatDecay = onePoleCoef (p.vowelMode ? 0.022f : 0.065f, sr);
+        const float drive = p.drive * std::pow (2.0f, (params.drive - 0.5f) * 2.4f) * (1.0f + 1.2f * v.blatEnv) * (0.6f + 0.6f * dyn);
         const float driveNorm = 1.0f / std::tanh (drive);
         const float dcCoef = 1.0f - 2.0f * kPi * 20.0f / sr;
 
@@ -348,7 +408,7 @@ private:
                 float ph2 = ph + (1.0f - p.pulseWidth);
                 if (ph2 >= 1.0f) ph2 -= 1.0f;
                 float pulse = (ph < p.pulseWidth ? 1.0f : -1.0f) + polyBlep (ph, dt) - polyBlep (ph2, dt);
-                float s = p.sawLevel * saw + p.pulseLevel * pulse;
+                float s = sawLevel * saw + pulseLevel * pulse;
                 ph += dt;
                 if (ph >= 1.0f) ph -= 1.0f;
                 v.phase[u] = ph;
@@ -356,7 +416,7 @@ private:
                 sumR += s * v.gainR[u];
             }
 
-            // breath + blat noise
+            // breath / bow + blat / consonant noise
             const float noise = rng.next();
             const float breath = v.breathBp.bp (noise) * p.breath * (0.4f + v.env) * (0.5f + 0.5f * v.vel01);
             const float blat = v.blatBp.bp (rng.next()) * p.blatNoise * v.blatEnv * v.blatEnv * 2.0f;
@@ -366,8 +426,9 @@ private:
             {
                 float x = v.lp1[s].lp (out[s]);
                 x = v.lp2[s].lp (x);
-                const float form = p.formantGain1 * v.f1[s].bp (x) + p.formantGain2 * v.f2[s].bp (x);
-                x = x + form;
+                float form = p.formantGain1 * v.f1[s].bp (x) + p.formantGain2 * v.f2[s].bp (x);
+                if (p.vowelMode) form += p.formantGain3 * v.f3[s].bp (x) + blat * 0.8f;
+                x = p.dryLevel * x + form;
                 x = std::tanh (drive * x) * driveNorm;
                 out[s] = x;
             }
@@ -386,13 +447,13 @@ private:
         v.timeSec += (float) n / sr;
     }
 
-    const BrassPreset* pre = &kBrass[0];
+    const HybridPreset* pre = &kHybrid[0];
     float sr = 48000.0f;
     uint32_t rngSeed = 1;
     Rng rng;
     ChannelState ch;
     InstrumentParams params;
-    BrassVoice voices[kVoices];
+    HybridVoice voices[kVoices];
     uint64_t ageCounter = 0;
 };
 
@@ -475,6 +536,7 @@ public:
 
         const float relMul = std::pow (2.0f, (params.release - 0.5f) * 2.0f);
         const float brightMul = std::pow (2.0f, (params.brightness - 0.5f) * 1.6f);
+        const float tune = std::pow (2.0f, (params.tone - 0.5f) * 4.0f / 12.0f);
         const float glideDecay = onePoleCoef (0.13f, sr);
         const float noiseDecay = onePoleCoef (0.007f, sr);
         const float ccSmooth = 1.0f - onePoleCoef (0.012f, sr);
@@ -500,7 +562,7 @@ public:
                 float cr[kModes], ci[kModes];
                 for (int m = 0; m < kModes; ++m)
                 {
-                    const float f = d.baseHz * ratio[m] * pitchMul;
+                    const float f = d.baseHz * ratio[m] * pitchMul * tune;
                     const float w = kTwoPi * std::min (f, 0.45f * sr) / sr;
                     float t60 = modeT60[m] * relMul;
                     float r = std::exp (-6.9078f / (t60 * sr));
@@ -847,14 +909,263 @@ public:
     bool bypass = false;
 };
 
+// ===========================================================================
+// PERCUSSION KIT - modal membranes, bars and plates + shaped noise (channel 10)
+// ===========================================================================
+struct DrumSpec
+{
+    int note;
+    float f0;
+    int modes;
+    float ratio[14], amp[14], t60[14];
+    float malletMs;     // contact time (longer = softer, darker)
+    float noiseLevel, noiseHz, noiseQ;
+    int noiseType;      // 0 low-pass, 1 band-pass, 2 high-pass
+    float noiseAttackMs, noiseDecayMs;
+    float pitchDrop;    // semitones the hit starts sharp (stretched membrane)
+    float pan;
+    float gain;
+    float modeLevel;
+};
+
+const DrumSpec kKit[] = {
+    // Gran cassa: huge, low, booming membrane
+    { perc::GranCassa, 46.f, 6, { 1.0f, 1.59f, 2.14f, 2.30f, 2.65f, 2.92f }, { 1.0f, 0.55f, 0.35f, 0.25f, 0.18f, 0.12f },
+      { 1.9f, 1.2f, 0.9f, 0.7f, 0.5f, 0.4f }, 7.0f, 0.55f, 380.f, 0.7f, 0, 0.5f, 60.f, 2.0f, 0.0f, 1.6f, 1.0f },
+    // Snare: short body + bright snares
+    { perc::Snare, 190.f, 5, { 1.0f, 1.59f, 2.14f, 2.30f, 2.65f }, { 1.0f, 0.6f, 0.4f, 0.3f, 0.2f },
+      { 0.22f, 0.16f, 0.12f, 0.10f, 0.08f }, 1.6f, 1.3f, 4200.f, 0.6f, 1, 0.3f, 150.f, 0.6f, 0.08f, 1.25f, 0.7f },
+    { perc::SnareAccent, 200.f, 5, { 1.0f, 1.59f, 2.14f, 2.30f, 2.65f }, { 1.0f, 0.6f, 0.4f, 0.3f, 0.2f },
+      { 0.25f, 0.18f, 0.13f, 0.10f, 0.08f }, 1.2f, 1.7f, 5200.f, 0.5f, 1, 0.2f, 190.f, 0.9f, 0.08f, 1.0f, 0.8f },
+    // Toms / tenor drums
+    { perc::TomLow, 78.f, 4, { 1.0f, 1.59f, 2.14f, 2.30f }, { 1.0f, 0.5f, 0.3f, 0.2f }, { 0.9f, 0.6f, 0.4f, 0.3f },
+      3.2f, 0.35f, 900.f, 0.8f, 0, 0.3f, 70.f, 1.5f, -0.25f, 1.1f, 1.0f },
+    { perc::TomLowMid, 93.f, 4, { 1.0f, 1.59f, 2.14f, 2.30f }, { 1.0f, 0.5f, 0.3f, 0.2f }, { 0.8f, 0.55f, 0.35f, 0.3f },
+      3.0f, 0.35f, 1000.f, 0.8f, 0, 0.3f, 65.f, 1.5f, -0.12f, 1.1f, 1.0f },
+    { perc::TomMid, 112.f, 4, { 1.0f, 1.59f, 2.14f, 2.30f }, { 1.0f, 0.5f, 0.3f, 0.2f }, { 0.7f, 0.5f, 0.3f, 0.25f },
+      2.8f, 0.35f, 1200.f, 0.8f, 0, 0.3f, 60.f, 1.4f, 0.05f, 1.0f, 1.0f },
+    { perc::TenorDrum, 128.f, 5, { 1.0f, 1.59f, 2.14f, 2.30f, 2.65f }, { 1.0f, 0.5f, 0.35f, 0.25f, 0.15f }, { 0.45f, 0.3f, 0.22f, 0.18f, 0.14f },
+      2.2f, 0.6f, 2400.f, 0.7f, 1, 0.3f, 90.f, 1.0f, 0.15f, 0.95f, 0.9f },
+    { perc::TomHigh, 140.f, 4, { 1.0f, 1.59f, 2.14f, 2.30f }, { 1.0f, 0.5f, 0.3f, 0.2f }, { 0.6f, 0.45f, 0.3f, 0.2f },
+      2.5f, 0.35f, 1400.f, 0.8f, 0, 0.3f, 55.f, 1.3f, 0.22f, 0.95f, 1.0f },
+    // Suspended cymbal: metallic partials + bright wash
+    { perc::Cymbal, 410.f, 10, { 1.0f, 1.47f, 2.09f, 2.56f, 3.39f, 4.18f, 5.21f, 6.33f, 7.48f, 8.81f },
+      { 0.5f, 0.45f, 0.5f, 0.4f, 0.45f, 0.35f, 0.35f, 0.3f, 0.25f, 0.2f }, { 2.4f, 2.2f, 2.1f, 1.9f, 1.8f, 1.6f, 1.5f, 1.3f, 1.2f, 1.0f },
+      0.8f, 1.2f, 6500.f, 0.5f, 2, 2.0f, 1600.f, 0.0f, 0.35f, 0.45f, 0.25f },
+    // Tam-tam: dense inharmonic plate, wash blooms after the hit
+    { perc::TamTam, 64.f, 14, { 1.0f, 1.41f, 1.83f, 2.27f, 2.79f, 3.31f, 3.92f, 4.47f, 5.13f, 5.88f, 6.61f, 7.44f, 8.37f, 9.2f },
+      { 1.0f, 0.8f, 0.7f, 0.65f, 0.6f, 0.55f, 0.5f, 0.45f, 0.4f, 0.35f, 0.3f, 0.28f, 0.25f, 0.2f },
+      { 7.0f, 6.5f, 6.0f, 5.6f, 5.2f, 4.8f, 4.4f, 4.0f, 3.6f, 3.3f, 3.0f, 2.8f, 2.6f, 2.4f },
+      9.0f, 0.55f, 1500.f, 0.8f, 1, 380.f, 3800.f, 0.0f, -0.2f, 0.9f, 0.6f },
+    // Anvils: struck steel bar, partials of a free bar (1, 2.76, 5.40, 8.93)
+    { perc::AnvilLow, 880.f, 5, { 1.0f, 2.76f, 5.40f, 8.93f, 1.51f }, { 1.0f, 0.7f, 0.45f, 0.3f, 0.35f },
+      { 1.3f, 0.9f, 0.6f, 0.4f, 0.8f }, 0.5f, 0.6f, 7000.f, 0.7f, 2, 0.1f, 25.f, 0.0f, 0.3f, 0.60f, 1.0f },
+    { perc::AnvilHigh, 1180.f, 5, { 1.0f, 2.76f, 5.40f, 8.93f, 1.51f }, { 1.0f, 0.7f, 0.45f, 0.3f, 0.35f },
+      { 1.2f, 0.8f, 0.55f, 0.35f, 0.7f }, 0.4f, 0.6f, 8000.f, 0.7f, 2, 0.1f, 22.f, 0.0f, 0.3f, 0.58f, 1.0f },
+};
+
+const DrumSpec* findDrum (int note)
+{
+    for (const auto& d : kKit) if (d.note == note) return &d;
+    switch (note)   // General-MIDI neighbours
+    {
+        case 35: return findDrum (perc::GranCassa);
+        case 37: case 39: return findDrum (perc::Snare);
+        case 50: return findDrum (perc::TomHigh);
+        case 51: case 53: case 55: case 57: case 59: return findDrum (perc::Cymbal);
+        default: return nullptr;
+    }
+}
+
+class PercussionSection
+{
+public:
+    static constexpr int kVoices = 16;
+    static constexpr int kModes = 14;
+
+    void prepare (float sampleRate, uint32_t seed) { sr = sampleRate; rngSeed = seed; reset(); }
+
+    void reset()
+    {
+        for (auto& v : voices) v = Voice();
+        rng.seed (rngSeed);
+        ch = ChannelState();
+        counter = 0;
+    }
+
+    void setParams (const InstrumentParams& p) { params = p; }
+    ChannelState& channel() { return ch; }
+
+    void noteOn (int note, int velocity)
+    {
+        const DrumSpec* spec = findDrum (note);
+        if (! spec) return;
+        Voice* v = nullptr;
+        for (auto& x : voices) if (x.active && x.spec == spec) { v = &x; break; }   // re-strike the same drum
+        if (! v) for (auto& x : voices) if (! x.active) { v = &x; break; }
+        if (! v)
+        {
+            uint64_t best = UINT64_MAX;
+            for (auto& x : voices) if (x.lastUsed < best) { best = x.lastUsed; v = &x; }
+        }
+        if (! v->active || v->spec != spec)
+        {
+            *v = Voice();
+            v->spec = spec;
+        }
+        v->active = true;
+        v->damp = false;
+        v->lastUsed = ++counter;
+
+        const float v01 = velocity / 127.0f;
+        const float hard = std::pow (2.0f, (params.brightness - 0.5f) * 1.4f);
+        const float atkMul = std::pow (2.0f, (params.attack - 0.5f) * 1.5f);
+        const float malletMs = spec->malletMs * (1.4f - 0.6f * v01) * atkMul / hard;
+        v->pulseLen = std::max (4, (int) (malletMs * 0.001f * sr));
+        v->pulsePos = 0;
+        const float amp = std::pow (v01, 1.4f);
+        v->pulseAmp = amp / ((float) v->pulseLen * 0.6366f);
+        v->noisePeak = amp * spec->noiseLevel * (0.6f + 0.4f * hard);
+        v->noiseAtk = 1.0f - onePoleCoef (spec->noiseAttackMs * 0.001f, sr);
+        v->noiseDec = onePoleCoef (spec->noiseDecayMs * 0.001f * std::pow (2.0f, (params.release - 0.5f) * 1.5f), sr);
+        v->noiseEnv = std::max (v->noiseEnv, 0.0f);
+        v->noiseTarget = v->noisePeak;
+        v->pitchOffset = spec->pitchDrop * v01;
+        v->noiseFilter.set (std::min (spec->noiseHz * hard, 0.45f * sr), spec->noiseQ, sr);
+    }
+
+    void allNotesOff() { for (auto& v : voices) v.damp = true; }
+
+    void render (float* L, float* R, int n)
+    {
+        const float relMul = std::pow (2.0f, (params.release - 0.5f) * 2.0f);
+        const float tune = std::pow (2.0f, (params.tone - 0.5f) * 4.0f / 12.0f);
+        const float glideDecay = onePoleCoef (0.06f, sr);
+        const float ccSmooth = 1.0f - onePoleCoef (0.012f, sr);
+        const float dampMul = onePoleCoef (0.06f, sr);
+        const float dcCoef = 1.0f - kTwoPi * 18.0f / sr;
+        const float drive = 0.6f * std::pow (2.0f, (params.drive - 0.5f) * 2.4f);
+        const float driveNorm = 1.0f / std::tanh (drive);
+
+        for (int i0 = 0; i0 < n; i0 += kCtrl)
+        {
+            const int len = std::min (kCtrl, n - i0);
+            for (int k = 0; k < len; ++k)
+            {
+                ch.sCc7 += (ch.cc7 - ch.sCc7) * ccSmooth;
+                ch.sCc11 += (ch.cc11 - ch.sCc11) * ccSmooth;
+            }
+            const float loud = std::pow (ch.sCc11, 1.6f) * ch.sCc7 * ch.sCc7 * 0.6f;
+
+            for (auto& v : voices)
+            {
+                if (! v.active) continue;
+                const DrumSpec& s = *v.spec;
+                const float pitchMul = std::pow (2.0f, v.pitchOffset / 12.0f) * tune;
+                float cr[kModes], ci[kModes];
+                for (int m = 0; m < s.modes; ++m)
+                {
+                    const float f = s.f0 * s.ratio[m] * pitchMul;
+                    const float w = kTwoPi * std::min (f, 0.45f * sr) / sr;
+                    float r = std::exp (-6.9078f / (s.t60[m] * relMul * sr));
+                    if (v.damp) r *= dampMul;
+                    cr[m] = r * std::cos (w);
+                    ci[m] = r * std::sin (w);
+                }
+                const float a = (clampf (s.pan, -1.0f, 1.0f) + 1.0f) * 0.25f * kPi;
+                const float gL = std::cos (a) * 1.4142f, gR = std::sin (a) * 1.4142f;
+
+                float energy = 0.0f;
+                for (int i = i0; i < i0 + len; ++i)
+                {
+                    float x = 0.0f;
+                    if (v.pulsePos < v.pulseLen)
+                    {
+                        x = v.pulseAmp * std::sin (kPi * (float) v.pulsePos / (float) v.pulseLen);
+                        ++v.pulsePos;
+                    }
+                    float y = 0.0f;
+                    for (int m = 0; m < s.modes; ++m)
+                    {
+                        const float re = v.re[m] * cr[m] - v.im[m] * ci[m] + x;
+                        const float im = v.re[m] * ci[m] + v.im[m] * cr[m];
+                        v.re[m] = re; v.im[m] = im;
+                        y += s.amp[m] * im;
+                    }
+                    y *= s.modeLevel;
+
+                    // noise: two-stage envelope (attack bloom, then decay) through the drum's filter
+                    if (v.noiseTarget > 0.0f)
+                    {
+                        v.noiseEnv += (v.noiseTarget - v.noiseEnv) * v.noiseAtk;
+                        if (v.noiseEnv >= 0.97f * v.noiseTarget) v.noiseTarget = 0.0f;
+                    }
+                    else
+                        v.noiseEnv *= v.damp ? dampMul : v.noiseDec;
+                    float lp, bp;
+                    const float white = rng.next();
+                    v.noiseFilter.tick (white, lp, bp);
+                    const float nz = s.noiseType == 0 ? lp : (s.noiseType == 1 ? bp : white - v.noiseFilter.k * bp - lp);
+                    y += nz * v.noiseEnv;
+
+                    y = std::tanh (drive * y * loud * s.gain) * driveNorm;
+                    const float yb = y - v.dcIn + dcCoef * v.dcOut;
+                    v.dcIn = y; v.dcOut = yb;
+                    L[i] += yb * gL;
+                    R[i] += yb * gR;
+                    energy += std::abs (yb);
+                    v.pitchOffset *= glideDecay;
+                }
+                if (energy < 1e-6f && v.pulsePos >= v.pulseLen && v.noiseEnv < 1e-5f && v.noiseTarget <= 0.0f)
+                {
+                    v.active = false;
+                    std::fill (std::begin (v.re), std::end (v.re), 0.0f);
+                    std::fill (std::begin (v.im), std::end (v.im), 0.0f);
+                }
+            }
+        }
+    }
+
+private:
+    static constexpr int kCtrl = 16;
+
+    struct Voice
+    {
+        const DrumSpec* spec = nullptr;
+        bool active = false, damp = false;
+        uint64_t lastUsed = 0;
+        float re[kModes] {}, im[kModes] {};
+        int pulseLen = 0, pulsePos = 0;
+        float pulseAmp = 0;
+        float noiseEnv = 0, noiseTarget = 0, noisePeak = 0, noiseAtk = 1, noiseDec = 0.99f;
+        Svf noiseFilter;
+        float pitchOffset = 0;
+        float dcIn = 0, dcOut = 0;
+    };
+
+    float sr = 48000.0f;
+    uint32_t rngSeed = 11;
+    Rng rng;
+    ChannelState ch;
+    InstrumentParams params;
+    Voice voices[kVoices];
+    uint64_t counter = 0;
+};
+
 // Orchestral seating
 struct Seat { float defaultPan; float reverbSend; float rearDelayMs; float rearLowpassHz; };
 const Seat kSeats[NumInstruments] = {
     { -0.35f, 0.55f, 0.0f, 0.0f },     // horns: left-centre, bells face the back wall
-    {  0.50f, 0.34f, 0.0f, 0.0f },     // trumpets: right
-    {  0.22f, 0.34f, 0.0f, 0.0f },     // trombones: centre-right
-    {  0.32f, 0.30f, 0.0f, 0.0f },     // tuba: centre-right
+    {  0.45f, 0.34f, 3.0f, 0.0f },     // trumpets: right, back rows
+    {  0.22f, 0.34f, 3.0f, 0.0f },     // trombones: centre-right
+    {  0.32f, 0.30f, 3.0f, 0.0f },     // tuba: centre-right
     {  0.00f, 0.62f, 7.0f, 8500.0f },  // timpani: centre-rear (later, darker, wetter)
+    {  0.38f, 0.32f, 0.0f, 0.0f },     // celli + basses: front right
+    { -0.42f, 0.32f, 0.0f, 0.0f },     // violins + violas: front left
+    {  0.00f, 0.60f, 9.0f, 11000.0f }, // choir: risers behind the orchestra
+    {  0.10f, 0.40f, 1.5f, 0.0f },     // oboe: centre
+    {  0.08f, 0.58f, 7.0f, 9500.0f },  // percussion: rear
+    { -0.10f, 0.42f, 1.5f, 0.0f },     // flute: centre-left
 };
 
 } // namespace
@@ -862,15 +1173,26 @@ const Seat kSeats[NumInstruments] = {
 // ===========================================================================
 const char* instrumentName (int i)
 {
-    static const char* names[] = { "Horn Ensemble", "Trumpets", "Trombones", "Tuba", "Timpani" };
+    static const char* names[] = { "Horn Ensemble", "Trumpets", "Trombones", "Tuba", "Timpani", "Low Strings",
+                                   "High Strings", "Choir", "Oboe", "Percussion", "Flute" };
+    return (i >= 0 && i < NumInstruments) ? names[i] : "";
+}
+
+const char* instrumentShortName (int i)
+{
+    static const char* names[] = { "Horns", "Trumpets", "Trombones", "Tuba", "Timpani", "Lo Strings",
+                                   "Hi Strings", "Choir", "Oboe", "Perc", "Flute" };
     return (i >= 0 && i < NumInstruments) ? names[i] : "";
 }
 
 const char* instrumentId (int i)
 {
-    static const char* ids[] = { "horns", "trumpets", "trombones", "tuba", "timpani" };
+    static const char* ids[] = { "horns", "trumpets", "trombones", "tuba", "timpani", "lowstrings",
+                                 "highstrings", "choir", "oboe", "perc", "flute" };
     return (i >= 0 && i < NumInstruments) ? ids[i] : "";
 }
+
+bool isModalInstrument (int i) { return i == Timpani || i == Percussion; }
 
 const std::vector<Preset>& factoryPresets()
 {
@@ -880,31 +1202,48 @@ const std::vector<Preset>& factoryPresets()
             std::array<InstrumentParams, NumInstruments> a {};
             for (int i = 0; i < NumInstruments; ++i)
             {
-                a[(size_t) i].levelDb = 0.0f;
-                a[(size_t) i].pan = kSeats[i].defaultPan;
-                a[(size_t) i].brightness = bright;
-                a[(size_t) i].attack = atk;
-                a[(size_t) i].release = rel;
+                auto& p = a[(size_t) i];
+                p.pan = kSeats[i].defaultPan;
+                p.brightness = bright;
+                p.attack = atk;
+                p.release = rel;
             }
             return a;
         };
 
-        Preset full { "Conan-Style Full Orchestra", seated (0.5f, 0.5f, 0.5f), { 0.72f, 0.30f, -2.0f } };
-        full.inst[Trumpets].levelDb = -1.0f;
+        Preset full { "Bronze Age Hall", seated (0.5f, 0.5f, 0.5f), { 0.72f, 0.30f, -6.5f } };
+        full.inst[Trumpets].levelDb = -1.5f;
         full.inst[Timpani].levelDb = 0.5f;
+        full.inst[Choir].levelDb = 0.5f;
+        full.inst[HighStrings].levelDb = -1.0f;
+        full.inst[Percussion].levelDb = -0.5f;
         v.push_back (full);
 
-        Preset dry { "Dry Studio", seated (0.58f, 0.45f, 0.4f), { 0.22f, 0.08f, -0.5f } };
+        Preset forged { "Forged Steel (gritty)", seated (0.6f, 0.45f, 0.45f), { 0.6f, 0.24f, -6.0f } };
+        for (auto& p : forged.inst) { p.drive = 0.72f; p.ensemble = 0.62f; }
+        forged.inst[Percussion].levelDb = 1.0f;
+        forged.inst[Trumpets].levelDb = -1.0f;
+        v.push_back (forged);
+
+        Preset dry { "Dry Studio", seated (0.58f, 0.45f, 0.4f), { 0.22f, 0.08f, -5.0f } };
         for (auto& p : dry.inst) p.pan *= 0.8f;
         dry.inst[Timpani].release = 0.42f;
         v.push_back (dry);
 
-        Preset cav { "Cavern Hall", seated (0.40f, 0.6f, 0.68f), { 1.0f, 0.52f, -1.0f } };
+        Preset cav { "Cavern of Doom", seated (0.40f, 0.6f, 0.68f), { 1.0f, 0.52f, -5.5f } };
         for (auto& p : cav.inst) p.pan *= 1.15f;
         cav.inst[Timpani].release = 0.75f;
         cav.inst[Timpani].levelDb = 1.5f;
         cav.inst[Trumpets].levelDb = -2.0f;
+        cav.inst[Choir].levelDb = 1.5f;
         v.push_back (cav);
+
+        Preset tender { "Tender Chamber", seated (0.45f, 0.6f, 0.6f), { 0.55f, 0.34f, -1.5f } };
+        for (auto& p : tender.inst) { p.vibrato = 0.6f; p.drive = 0.4f; }
+        tender.inst[Oboe].levelDb = 1.5f;
+        tender.inst[Flute].levelDb = 1.0f;
+        tender.inst[Percussion].levelDb = -3.0f;
+        v.push_back (tender);
         return v;
     }();
     return presets;
@@ -915,21 +1254,30 @@ struct OrchestraEngine::Impl
 {
     float sr = 48000.0f;
     int maxBlock = 512;
-    BrassSection brass[4];
+    HybridSection hybrid[NumInstruments]; // used for every non-modal instrument
     TimpaniSection timp;
+    PercussionSection kit;
     HallReverb reverb;
     Limiter limiter;
     InstrumentParams inst[NumInstruments];
     GlobalParams global;
     uint32_t mask = 0xFFFFFFFFu;
+    int routing = -1;
 
     std::vector<float> secL, secR, sendL, sendR, wetL, wetR;
-    DelayLine rearL, rearR;
-    float rearLpL = 0, rearLpR = 0;
+    DelayLine rearL[NumInstruments], rearR[NumInstruments];
+    float rearLpL[NumInstruments] {}, rearLpR[NumInstruments] {};
     float smoothedLevel[NumInstruments] {};
     float smoothedPanL[NumInstruments] {}, smoothedPanR[NumInstruments] {};
     float smoothedMaster = 1.0f, smoothedDry = 1.0f, smoothedWet = 0.0f;
     bool firstBlock = true;
+
+    ChannelState& channel (int i)
+    {
+        if (i == Timpani) return timp.channel();
+        if (i == Percussion) return kit.channel();
+        return hybrid[i].channel();
+    }
 };
 
 OrchestraEngine::OrchestraEngine() : impl (std::make_unique<Impl>())
@@ -946,29 +1294,40 @@ void OrchestraEngine::prepare (double sampleRate, int maxBlockSize)
     auto& m = *impl;
     m.sr = (float) sampleRate;
     m.maxBlock = std::max (16, maxBlockSize);
-    for (int i = 0; i < 4; ++i) m.brass[i].prepare (i, m.sr, 0xB4A55000u + (uint32_t) i * 7919u);
+    for (int i = 0; i < NumInstruments; ++i)
+        if (! isModalInstrument (i)) m.hybrid[i].prepare (i, m.sr, 0xB4A55000u + (uint32_t) i * 7919u);
     m.timp.prepare (m.sr, 0x71A9A11u);
+    m.kit.prepare (m.sr, 0x9E2C0FFu);
     m.reverb.prepare (m.sr);
     m.limiter.prepare (m.sr);
     const size_t n = (size_t) m.maxBlock;
     m.secL.assign (n, 0); m.secR.assign (n, 0);
     m.sendL.assign (n, 0); m.sendR.assign (n, 0);
     m.wetL.assign (n, 0); m.wetR.assign (n, 0);
-    m.rearL.allocate ((int) (0.02f * m.sr));
-    m.rearR.allocate ((int) (0.02f * m.sr));
+    for (int i = 0; i < NumInstruments; ++i)
+    {
+        m.rearL[i].allocate ((int) (0.02f * m.sr));
+        m.rearR[i].allocate ((int) (0.02f * m.sr));
+    }
     reset();
 }
 
 void OrchestraEngine::reset()
 {
     auto& m = *impl;
-    for (int i = 0; i < 4; ++i) { m.brass[i].reset(); m.brass[i].setParams (m.inst[i]); }
+    for (int i = 0; i < NumInstruments; ++i)
+        if (! isModalInstrument (i)) { m.hybrid[i].reset(); m.hybrid[i].setParams (m.inst[i]); }
     m.timp.reset();
     m.timp.setParams (m.inst[Timpani]);
+    m.kit.reset();
+    m.kit.setParams (m.inst[Percussion]);
     m.reverb.clear();
     m.limiter.clear();
-    m.rearL.clear(); m.rearR.clear();
-    m.rearLpL = m.rearLpR = 0;
+    for (int i = 0; i < NumInstruments; ++i)
+    {
+        m.rearL[i].clear(); m.rearR[i].clear();
+        m.rearLpL[i] = m.rearLpR[i] = 0;
+    }
     m.firstBlock = true;
 }
 
@@ -976,33 +1335,49 @@ void OrchestraEngine::setInstrumentParams (int index, const InstrumentParams& p)
 {
     if (index < 0 || index >= NumInstruments) return;
     impl->inst[index] = p;
-    if (index < 4) impl->brass[index].setParams (p);
-    else impl->timp.setParams (p);
+    if (index == Timpani) impl->timp.setParams (p);
+    else if (index == Percussion) impl->kit.setParams (p);
+    else impl->hybrid[index].setParams (p);
+}
+
+const InstrumentParams& OrchestraEngine::getInstrumentParams (int index) const
+{
+    return impl->inst[std::max (0, std::min (NumInstruments - 1, index))];
 }
 
 void OrchestraEngine::setGlobalParams (const GlobalParams& p) { impl->global = p; }
+const GlobalParams& OrchestraEngine::getGlobalParams() const { return impl->global; }
 void OrchestraEngine::setInstrumentMask (uint32_t mask) { impl->mask = mask; }
+void OrchestraEngine::setInputRouting (int r) { impl->routing = (r >= 0 && r < NumInstruments) ? r : -1; }
 int OrchestraEngine::getLatencySamples() const { return impl->limiter.latency(); }
 void OrchestraEngine::setLimiterBypassed (bool b) { impl->limiter.bypass = b; }
+
+void OrchestraEngine::allNotesOff()
+{
+    for (int i = 0; i < NumInstruments; ++i)
+        handleMidi ((uint8_t) (0xB0 | i), 123, 0);
+}
 
 void OrchestraEngine::handleMidi (uint8_t status, uint8_t d1, uint8_t d2)
 {
     auto& m = *impl;
     const int type = status & 0xF0;
-    const int chn = status & 0x0F;
-    if (chn >= NumInstruments) return; // channels 6-16 are not used
+    int inst = status & 0x0F;
+    if (m.routing >= 0) inst = m.routing;
+    if (inst >= NumInstruments) return; // channels 12-16 are not used
 
-    ChannelState& cs = chn < 4 ? m.brass[chn].channel() : m.timp.channel();
+    ChannelState& cs = m.channel (inst);
 
     if (type == 0x90 && d2 > 0)
     {
-        if (chn < 4) m.brass[chn].noteOn (d1, d2);
-        else m.timp.noteOn (d1, d2);
+        if (inst == Timpani) m.timp.noteOn (d1, d2);
+        else if (inst == Percussion) m.kit.noteOn (d1, d2);
+        else m.hybrid[inst].noteOn (d1, d2);
     }
     else if (type == 0x80 || (type == 0x90 && d2 == 0))
     {
-        if (chn < 4) m.brass[chn].noteOff (d1);
-        // timpani ring freely; note-offs are ignored
+        if (! isModalInstrument (inst)) m.hybrid[inst].noteOff (d1);
+        // drums ring freely; note-offs are ignored
     }
     else if (type == 0xB0)
     {
@@ -1012,11 +1387,13 @@ void OrchestraEngine::handleMidi (uint8_t status, uint8_t d1, uint8_t d2)
             case 1: cs.cc1 = v; break;
             case 7: cs.cc7 = v; break;
             case 11: cs.cc11 = v; break;
+            case kVowelCC: cs.vowel = std::min (4, (int) d2); break;
             case 121: cs.resetControllers(); break;
             case 120:
             case 123:
-                if (chn < 4) m.brass[chn].allNotesOff();
-                else m.timp.allNotesOff();
+                if (inst == Timpani) m.timp.allNotesOff();
+                else if (inst == Percussion) m.kit.allNotesOff();
+                else m.hybrid[inst].allNotesOff();
                 break;
             default: break;
         }
@@ -1059,8 +1436,9 @@ void OrchestraEngine::renderChunk (float* left, float* right, int start, int n)
     {
         std::fill (m.secL.begin(), m.secL.begin() + n, 0.0f);
         std::fill (m.secR.begin(), m.secR.begin() + n, 0.0f);
-        if (s < 4) m.brass[s].render (m.secL.data(), m.secR.data(), n);
-        else m.timp.render (m.secL.data(), m.secR.data(), n);
+        if (s == Timpani) m.timp.render (m.secL.data(), m.secR.data(), n);
+        else if (s == Percussion) m.kit.render (m.secL.data(), m.secR.data(), n);
+        else m.hybrid[s].render (m.secL.data(), m.secR.data(), n);
 
         const bool audible = (m.mask >> s) & 1u;
         const float targetLevel = audible ? dbToGain (m.inst[s].levelDb) : 0.0f;
@@ -1077,7 +1455,7 @@ void OrchestraEngine::renderChunk (float* left, float* right, int start, int n)
 
         const bool rear = kSeats[s].rearDelayMs > 0.0f;
         const int rearDelay = (int) (kSeats[s].rearDelayMs * 0.001f * m.sr);
-        const float rearLp = rear ? 1.0f - std::exp (-kTwoPi * kSeats[s].rearLowpassHz / m.sr) : 1.0f;
+        const float rearLp = (rear && kSeats[s].rearLowpassHz > 0.0f) ? 1.0f - std::exp (-kTwoPi * kSeats[s].rearLowpassHz / m.sr) : 1.0f;
         const float send = kSeats[s].reverbSend;
 
         for (int i = 0; i < n; ++i)
@@ -1095,11 +1473,11 @@ void OrchestraEngine::renderChunk (float* left, float* right, int start, int n)
             orr *= m.smoothedLevel[s];
             if (rear)
             {
-                m.rearL.push (ol); m.rearR.push (orr);
-                m.rearLpL += (m.rearL.tap (rearDelay) - m.rearLpL) * rearLp;
-                m.rearLpR += (m.rearR.tap (rearDelay) - m.rearLpR) * rearLp;
-                L[i] += m.rearLpL * 0.86f;
-                R[i] += m.rearLpR * 0.86f;
+                m.rearL[s].push (ol); m.rearR[s].push (orr);
+                m.rearLpL[s] += (m.rearL[s].tap (rearDelay) - m.rearLpL[s]) * rearLp;
+                m.rearLpR[s] += (m.rearR[s].tap (rearDelay) - m.rearLpR[s]) * rearLp;
+                L[i] += m.rearLpL[s] * 0.9f;
+                R[i] += m.rearLpR[s] * 0.9f;
             }
             else
             {
