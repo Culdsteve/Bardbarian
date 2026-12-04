@@ -1,0 +1,78 @@
+#pragma once
+#include "Theory.h"
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_data_structures/juce_data_structures.h>
+
+namespace arp
+{
+struct Note
+{
+    int pitch = 60;
+    double start = 0.0;    // in quarter-note beats
+    double length = 0.25;  // in beats
+    float velocity = 0.8f;
+    bool selected = false;
+    float gate = 1.0f;     // played length = length * gate (0.05 .. 2.0)
+
+    double end() const { return start + length; }
+    double playedLength() const { return length * (double) gate; }
+    bool operator== (const Note& o) const
+    {
+        return pitch == o.pitch && start == o.start && length == o.length
+               && velocity == o.velocity && selected == o.selected && gate == o.gate;
+    }
+};
+
+enum class GenMode { Arp = 0, Motif = 1 };
+
+/** A single-track polyphonic clip plus its musical context. */
+struct Clip
+{
+    juce::String name { "Untitled Glade" };
+    std::vector<Note> notes;
+    int key = 9;              // A
+    int scaleIndex = 1;       // natural minor
+    TimeSig sig {};
+    double bpm = 90.0;
+    std::vector<int> progression { 0, 5, 2, 6 };
+    double lengthBeats = 16.0;
+    double grid = 0.25;       // beats per grid step
+    int rootOctave = 4;       // octave of the key root used for generation
+    GenMode mode = GenMode::Arp;
+    int style = 0;
+    int saga = 0;             // Bardbarian music style (Forge March, Wheel of Toil, ...)
+
+    const ScaleDef& scale() const;
+    int rootMidi() const { return (rootOctave + 1) * 12 + key; }
+    double beatsPerBar() const { return Theory::beatsPerBar (sig); }
+    int numBars() const;
+    /** progression degree active at the given beat (one chord per bar, cycling). */
+    int degreeAtBeat (double beat) const;
+
+    void sortNotes();
+    void clampToLength();
+    bool anySelected() const;
+
+    juce::ValueTree toValueTree() const;
+    static Clip fromValueTree (const juce::ValueTree&);
+
+    juce::MidiFile toMidiFile (int channel = 1) const;
+    /** Time signature meta events for the whole clip (alternating pairs get one per bar). */
+    void addTimeSignatures (juce::MidiMessageSequence&, int ppq) const;
+    static Clip fromMidiFile (const juce::MidiFile&, const juce::String& name);
+    bool sameContent (const Clip& o) const;
+};
+
+namespace ClipIO
+{
+    juce::File userDir();                         // Documents/Bardbarian
+    juce::File userSubDir (const juce::String&);  // Documents/Bardbarian/<sub>
+    juce::String safeFileName (const juce::String& name);
+    bool writeMidi (const Clip&, const juce::File&);
+    /** One track per clip (channel = track index + 1). Tempo / time signature from the first clip. */
+    bool writeMidiTracks (const std::vector<Clip>&, const juce::File&);
+    /** "D Lydian 90bpm - Name": key, scale and tempo in front of the clip name. */
+    juce::String exportBaseName (const Clip&);
+    juce::File writeTempMidiForDrag (const Clip&);
+}
+} // namespace arp

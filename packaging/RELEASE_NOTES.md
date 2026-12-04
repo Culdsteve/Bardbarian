@@ -1,16 +1,20 @@
-**Bardbarian 2.0.0**: a generative orchestral loop composer with a built-in hybrid synth (VST3 / Standalone, plus AU on macOS). It replaces Bardbarian Orchestra 1.0.
+**Bardbarian 3.0.0, the Arpventcha Bardbarian edition**: an epic barbarian arp & motif generator (VST3 + Standalone).
 
-Click **FORGE A LOOP** to get a 30-second to 2-minute multitrack loop in one of 7 styles: Forge March (12/8 + 10/8), Wheel of Toil (accelerando), Riders of Wrath (Latin chant, Dies Irae), Steel Fanfare, Tender Oath, Funeral Pyre and Hyborian Battle (7/8 + 9/8). The loop plays on 11 synthesized instruments: brass, strings, SATB choir, oboe, flute, timpani and percussion. You can export it as MIDI, WAV or MP3, or drag the MIDI straight into your DAW.
+Bardbarian 3 takes Arpventcha's GUI and workflow and plays it through Bardbarian's orchestra:
+- Pick a **saga** (Forge March, Wheel of Toil, Riders of Wrath, Steel Fanfare, Tender Oath, Funeral Pyre, Hyborian Battle).
+- Roll the dice to get arps and motifs: horn calls, fanfares, galloping triplets, battle ostinati, barked chants, Dies Irae, and leitmotifs from the composer.
+- Play them on **layered orchestral sections**: brass, horns, timpani, strings and choir. There are 32 presets, Marcato, a Hall, and the Battle Master mixer.
+- Mixed metres such as 12/8+10/8 and 7/8+9/8, Bardbarian song names, and 5 new colour themes.
 
 ### Downloads
 | File | What it is |
 |---|---|
-| `Bardbarian-2.0.0-Windows-x64-Setup*.exe` | **Windows installer:** VST3, standalone app, `bardgen.exe`, example loops |
-| `Bardbarian-2.0.0-Linux-x64.tar.gz` | Linux: VST3, standalone app, `bardgen`, examples, `install.sh` |
-| `Bardbarian-2.0.0-macOS-Universal*.pkg` | macOS: VST3, AU, app (added once a macOS runner is available) |
-| `01`–`07` `*.mid` / `*.mp3` / `*.wav` | Example loops, one per style (MIDI, 320 kbps MP3, 48 kHz / 24-bit WAV, all loop-ready) |
+| `Bardbarian-3.0.0-Windows-x64-Setup*.exe` | **Windows installer:** VST3, standalone app, demo MP3 + MIDI |
+| `Bardbarian-3.0.0-Windows-x64-Portable.zip` | Windows without an installer: copy `Bardbarian.vst3` to `C:\Program Files\Common Files\VST3\` |
+| `Bardbarian-3.0.0-Linux-x64.tar.gz` | Linux: VST3, standalone app, demos, `install.sh` |
+| `01`–`12` `*.mp3` / `*.mid` | Demo arps & motifs (both hands, two-track MIDI) |
 | `SHA256SUMS.txt` | Checksums |
 
-Installers ending in **`-unsigned`** were built without code-signing certificates. Windows SmartScreen will warn about them (choose *More info → Run anyway*). On macOS, right-click the package and choose **Open**.
+Files ending in **`-unsigned`** were built without code-signing certificates. If SmartScreen warns, choose *More info → Run anyway*.
 
-The full spec and the audio examples are in [PROMPT.md](https://github.com/Culdsteve/Bardbarian/blob/v2.0.0/PROMPT.md).
+Spec and audio examples: [PROMPT.md](https://github.com/Culdsteve/Bardbarian/blob/v3.0.0/PROMPT.md).

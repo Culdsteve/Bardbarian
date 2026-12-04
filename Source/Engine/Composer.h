@@ -63,6 +63,22 @@ struct GenResult
 
 GenResult compose (const GenSettings& settings);
 
+/** One part of a composed cue, for the arp & motif generator. Ticks are kPPQ per quarter note. */
+struct PhrasePart
+{
+    std::vector<NoteEvent> notes;
+    int lengthTicks = 0;
+    std::vector<MeterEvent> meters;   // the style's metre cycle over the part
+};
+
+/** Leitmotif A (which = 0) or B (which = 1) of the cue as one 4-bar phrase in the style's metre
+    cycle, the way the lead instrument states it; pitches around `tonicMidi`. */
+PhrasePart leitmotif (const GenSettings& settings, int which, int tonicMidi);
+
+/** What `instrument` plays in the composed cue, starting at the first bar of the main (A) section,
+    for `ticks` ticks (the cue loops if it is shorter). */
+PhrasePart scorePart (const GenSettings& settings, int instrument, int ticks);
+
 /** File-name friendly description, e.g. "Bardbarian_Forge_Gm_128bpm_s1234". */
 std::string suggestedFileName (const GenSettings& settings, const GenResult& result);
 

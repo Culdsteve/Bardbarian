@@ -1,4 +1,4 @@
-name: Build, render demos and release
+name: Build, test, render demos and release
 
 on:
   push:
@@ -10,8 +10,8 @@ permissions:
   contents: write
 
 env:
-  APP_VERSION: "2.0.0"
-  RELEASE_TAG: "v2.0.0"
+  APP_VERSION: "3.0.0"
+  RELEASE_TAG: "v3.0.0"
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -27,8 +27,10 @@ jobs:
             libgl1-mesa-dev libcurl4-openssl-dev
       - name: Configure & build
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBARD_BUILD_RENDER_TOOL=ON
           cmake --build build --config Release
+      - name: Self-test (generator, sagas, player, orchestra, mixer, MP3)
+        run: build/BardbarianRender_artefacts/Release/BardbarianRender --selftest
       - name: Validate VST3 with pluginval
         run: |
           sudo apt-get install -y xvfb
@@ -36,19 +38,15 @@ jobs:
           unzip -q pv.zip
           xvfb-run -a ./pluginval --strictness-level 8 --validate-in-process --timeout-ms 600000 \
             "build/Bardbarian_artefacts/Release/VST3/Bardbarian.vst3"
-      - name: Render the example loops (MIDI + 320 kbps MP3 + WAV)
-        run: |
-          bash tools/render_demos.sh build/bardgen demos --wav --kbps 320
-          # the committed example MIDI files must match what the composer produces
-          for f in examples/*.mid; do cmp "$f" "demos/$(basename "$f")"; done
+      - name: Render the demo arps & motifs (MP3 + two-track MIDI)
+        run: build/BardbarianRender_artefacts/Release/BardbarianRender demos
       - name: Package Linux tarball
         run: |
           D="Bardbarian-${APP_VERSION}-Linux-x64"
           mkdir -p "dist/$D/examples"
           cp -R "build/Bardbarian_artefacts/Release/VST3/Bardbarian.vst3" "dist/$D/"
           cp "build/Bardbarian_artefacts/Release/Standalone/Bardbarian" "dist/$D/"
-          cp build/bardgen "dist/$D/"
-          cp examples/*.mid docs/audio/*.mp3 "dist/$D/examples/"
+          cp docs/audio/*.mid docs/audio/*.mp3 "dist/$D/examples/"
           cp README.md PROMPT.md LICENSE "dist/$D/"
           cp packaging/linux/install.sh "dist/$D/"
           chmod +x "dist/$D/install.sh"
@@ -70,13 +68,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Configure & build
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DBARD_BUILD_RENDER_TOOL=ON
           cmake --build build --config Release --parallel
-      - name: Smoke-test bardgen (compose, MIDI, MP3)
+      - name: Self-test on Windows
         shell: bash
-        run: |
-          build/Release/bardgen.exe --style forge --length 30 --seed 1 --mid smoke.mid --mp3 smoke.mp3 --kbps 192
-          ls -l smoke.mid smoke.mp3
+        run: build/BardbarianRender_artefacts/Release/BardbarianRender.exe --selftest
       - name: Stage files
         shell: bash
         run: |
@@ -84,9 +80,8 @@ jobs:
           mkdir -p "$S/examples"
           cp -R "build/Bardbarian_artefacts/Release/VST3/Bardbarian.vst3" "$S/"
           cp "build/Bardbarian_artefacts/Release/Standalone/Bardbarian.exe" "$S/"
-          cp build/Release/bardgen.exe "$S/"
-          cp examples/*.mid docs/audio/*.mp3 "$S/examples/"
-          cp README.md PROMPT.md "$S/"
+          cp docs/audio/*.mid docs/audio/*.mp3 "$S/examples/"
+          cp README.md PROMPT.md packaging/README-Windows.txt "$S/"
           cp LICENSE "$S/LICENSE.txt"
       - name: Import code-signing certificate
         id: cert
@@ -109,7 +104,7 @@ jobs:
           PFX_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
-          $files = @("stage\windows\Bardbarian.exe", "stage\windows\bardgen.exe") + (Get-ChildItem -Recurse "stage\windows\Bardbarian.vst3" -Filter *.vst3 -File | ForEach-Object FullName)
+          $files = @("stage\windows\Bardbarian.exe") + (Get-ChildItem -Recurse "stage\windows\Bardbarian.vst3" -Filter *.vst3 -File | ForEach-Object FullName)
           foreach ($f in $files) { & $signtool.FullName sign /f "$env:RUNNER_TEMP\cert.pfx" /p $env:PFX_PASS /fd sha256 /tr http://timestamp.digicert.com /td sha256 $f; if ($LASTEXITCODE) { exit 1 } }
       - name: Build installer (Inno Setup)
         shell: pwsh
@@ -130,10 +125,16 @@ jobs:
         run: |
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           Get-ChildItem dist\*.exe | ForEach-Object { & $signtool.FullName sign /f "$env:RUNNER_TEMP\cert.pfx" /p $env:PFX_PASS /fd sha256 /tr http://timestamp.digicert.com /td sha256 $_.FullName; if ($LASTEXITCODE) { exit 1 } }
+      - name: Portable zip (no installer)
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "stage\windows\*" -DestinationPath "dist\Bardbarian-$env:APP_VERSION-Windows-x64-Portable.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: dist/*.exe
+          path: |
+            dist/*.exe
+            dist/*.zip
 
   # ---------------------------------------------------------------------------
   macos:
@@ -176,7 +177,7 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           mkdir -p dist extras
-          cp examples/*.mid docs/audio/*.mp3 README.md PROMPT.md extras/
+          cp docs/audio/*.mid docs/audio/*.mp3 README.md PROMPT.md extras/
           SUFFIX=""
           if [ "${{ steps.cert.outputs.signed }}" != "true" ]; then SUFFIX="-unsigned"; unset MACOS_DEV_ID_APP MACOS_DEV_ID_INSTALLER; fi
           bash packaging/macos/build_pkg.sh build/Bardbarian_artefacts/Release "$APP_VERSION" \

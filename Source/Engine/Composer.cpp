@@ -250,6 +250,56 @@ public:
         return r;
     }
 
+    PhrasePart theme (int which, int tonicMidi)
+    {
+        planBars();
+        writeThemes();
+        PhrasePart out;
+        const Melody& m = which == 0 ? themeA : themeB;
+        for (const auto& n : m)
+            out.notes.push_back ({ n.tick, std::max (S16, (int) (n.length * 0.92)), stepPitch (n.step, tonicMidi), n.velocity });
+        int t = 0;
+        for (const auto& md : def->cycle)
+        {
+            out.meters.push_back ({ t, md.num, md.den });
+            t += md.num * kPPQ * 4 / md.den;
+        }
+        out.lengthTicks = t;
+        return out;
+    }
+
+    PhrasePart part (int instrument, int ticks)
+    {
+        GenResult r = run();
+        PhrasePart out;
+        int start = 0;
+        for (size_t p = 0; p < phraseSections.size() && p < phraseStart.size(); ++p)
+            if (phraseSections[p] == SecA) { start = phraseStart[p]; break; }
+        const int len = std::max (1, r.score.lengthTicks);
+        out.lengthTicks = ticks;
+        for (const auto& t : r.score.tracks)
+        {
+            if (t.instrument != instrument) continue;
+            // walk the loop as many times as needed to fill the window
+            for (int pass = 0; pass * len < ticks + len; ++pass)
+                for (const auto& n : t.notes)
+                {
+                    int at = n.tick - start + pass * len;
+                    if (n.tick < start) at += len;
+                    if (at < 0 || at >= ticks) continue;
+                    out.notes.push_back ({ at, std::min (n.length, ticks - at), n.note, n.velocity });
+                }
+        }
+        std::sort (out.notes.begin(), out.notes.end(), [] (const NoteEvent& a, const NoteEvent& b) { return a.tick < b.tick || (a.tick == b.tick && a.note < b.note); });
+        out.notes.erase (std::unique (out.notes.begin(), out.notes.end(), [] (const NoteEvent& a, const NoteEvent& b) { return a.tick == b.tick && a.note == b.note; }), out.notes.end());
+        for (const auto& m : r.score.meters)
+        {
+            int at = m.tick - start;
+            if (at >= 0 && at < ticks) out.meters.push_back ({ at, m.numerator, m.denominator });
+        }
+        return out;
+    }
+
 private:
     // -----------------------------------------------------------------------
     GenSettings s;
@@ -1298,6 +1348,18 @@ GenResult compose (const GenSettings& settings)
 {
     Composer c (settings);
     return c.run();
+}
+
+PhrasePart leitmotif (const GenSettings& settings, int which, int tonicMidi)
+{
+    Composer c (settings);
+    return c.theme (which, tonicMidi);
+}
+
+PhrasePart scorePart (const GenSettings& settings, int instrument, int ticks)
+{
+    Composer c (settings);
+    return c.part (instrument, std::max (kPPQ, ticks));
 }
 
 std::string suggestedFileName (const GenSettings& s, const GenResult& r)

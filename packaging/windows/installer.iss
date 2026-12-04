@@ -1,8 +1,8 @@
 ; Inno Setup script for Bardbarian (Windows x64)
-; Built by CI:  iscc /DAppVersion=2.0.0 /DSourceDir=<staging> /DOutputDir=<out> installer.iss
+; Built by CI:  iscc /DAppVersion=3.0.0 /DSourceDir=<staging> /DOutputDir=<out> installer.iss
 
 #ifndef AppVersion
-  #define AppVersion "2.0.0"
+  #define AppVersion "3.0.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\..\stage\windows"
@@ -38,15 +38,16 @@ Name: "custom"; Description: "Custom installation"; Flags: iscustom
 
 [Components]
 Name: "vst3"; Description: "VST3 plugin (C:\Program Files\Common Files\VST3)"; Types: full custom
-Name: "standalone"; Description: "Standalone application and the bardgen command-line tool"; Types: full custom
-Name: "extras"; Description: "Example MIDI loops, MP3 demos and README"; Types: full custom
+Name: "standalone"; Description: "Standalone application"; Types: full custom
+Name: "extras"; Description: "Demo arps & motifs (MP3 + MIDI), README and the build prompt"; Types: full custom
 
 [Files]
 Source: "{#SourceDir}\Bardbarian.vst3\*"; DestDir: "{commoncf64}\VST3\Bardbarian.vst3"; Components: vst3; Flags: recursesubdirs ignoreversion
 Source: "{#SourceDir}\Bardbarian.exe"; DestDir: "{app}"; Components: standalone; Flags: ignoreversion
-Source: "{#SourceDir}\bardgen.exe"; DestDir: "{app}"; Components: standalone; Flags: ignoreversion
 Source: "{#SourceDir}\examples\*"; DestDir: "{app}\examples"; Components: extras; Flags: recursesubdirs ignoreversion
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Components: extras; Flags: ignoreversion
+Source: "{#SourceDir}\PROMPT.md"; DestDir: "{app}"; Components: extras; Flags: ignoreversion
+Source: "{#SourceDir}\README-Windows.txt"; DestDir: "{app}"; Components: extras; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Bardbarian"; Filename: "{app}\Bardbarian.exe"; Components: standalone
