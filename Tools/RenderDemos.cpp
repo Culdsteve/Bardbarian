@@ -30,34 +30,6 @@ int chordByName (const juce::String& n)
     return 1;
 }
 
-struct Demo
-{
-    const char* title;
-    const char* preset;
-    GenMode mode;
-    const char* style;
-    const char* scale;
-    int key;
-    double bpm;
-    const char* progression;
-    float density, range;
-    int bars;
-    juce::int64 seed;
-    int passes;
-    const char* chord;     // nullptr = normal playback
-    double speed;
-    TimeSig sig;
-    // 1.1 options
-    int strumType = 0;
-    double strumMs = 0;
-    float strumVary = 0;
-    int octave = 0;
-    std::vector<int> keyOffsets {};  // held keys relative to the clip root (keyed playback)
-    bool echo = false;
-    int mixerPreset = -1;            // -1 = default mixer settings
-    const char* feature = "";
-};
-
 /** Runs a player for `blocks` blocks of 512 samples and collects note-ons and note-offs. */
 struct Hit { long long sample; int pitch; float vel; };
 struct RunResult { std::vector<Hit> ons, offs; };
@@ -94,6 +66,15 @@ const MixerPreset& mixerByName (const juce::String& n)
 {
     for (auto& m : Mixer::presets()) if (m.name == n) return m;
     return Mixer::presets().front();
+}
+
+/** Turns the audio down to the peak (never up), so quiet sections stay quiet. */
+void capPeak (juce::AudioBuffer<float>& a, float peakDb)
+{
+    float pk = 0;
+    for (int c = 0; c < a.getNumChannels(); ++c) pk = juce::jmax (pk, a.getMagnitude (c, 0, a.getNumSamples()));
+    const float target = juce::Decibels::decibelsToGain (peakDb);
+    if (pk > target) a.applyGain (target / pk);
 }
 
 juce::String slug (const juce::String& s)
@@ -343,22 +324,6 @@ static int selfTest()
         for (auto& n : c.notes) ok &= n.start < c.lengthBeats - 1.0 + 1.0e-9;
         check (ok, "loop end (1/4 bar) clears the tail of the last bar");
     }
-    // ---- left hand matches the right hand
-    {
-        Clip rctx; rctx.key = 2; rctx.scaleIndex = scaleByName ("Lydian"); rctx.bpm = 84; rctx.progression = Theory::parseProgression ("I II vi V");
-        GenParams g2; g2.seed = 7; g2.lengthBars = 4;
-        auto rh = Generator::generate (rctx, g2);
-        GenParams lg; lg.seed = 8; lg.density = 0.4f; lg.range = 0.2f;
-        auto lh = Generator::generateLeftHand (rh, lg, 1);
-        double avgR = 0, avgL = 0;
-        for (auto& n : rh.notes) avgR += n.pitch;
-        for (auto& n : lh.notes) avgL += n.pitch;
-        avgR /= juce::jmax (1, (int) rh.notes.size()); avgL /= juce::jmax (1, (int) lh.notes.size());
-        bool inKey = ! lh.notes.empty();
-        for (auto& n : lh.notes) inKey &= Theory::isInScale (n.pitch, rh.key, rh.scale());
-        check (lh.key == rh.key && lh.scaleIndex == rh.scaleIndex && lh.bpm == rh.bpm && lh.progression == rh.progression
-               && lh.lengthBeats == rh.lengthBeats && inKey && avgL < avgR - 6, "left hand matches the right hand (key, chords, length) and sits lower");
-    }
     // ---- export key / octave
     {
         Clip c; c.key = 2; c.notes = { { 62, 0.0, 1.0, 0.8f } };
@@ -372,7 +337,7 @@ static int selfTest()
         Clip c; c.key = 2; c.scaleIndex = scaleByName ("Lydian"); c.bpm = 90; c.name = "Moonlit Glade";
         check (ClipIO::exportBaseName (c) == "D Lydian 90bpm - Moonlit Glade", "export file name: \"D Lydian 90bpm - Name\"");
     }
-    // ---- two-hand MIDI: one track per hand, left hand on channel 2
+    // ---- multi-track MIDI writer: one track per clip, track 2 on channel 2
     {
         Clip r; r.notes = { { 72, 0.0, 1.0, 0.8f }, { 76, 1.0, 1.0, 0.8f } };
         Clip l; l.notes = { { 48, 0.0, 2.0, 0.7f } };
@@ -386,29 +351,87 @@ static int selfTest()
             for (int t = 0; t < 2; ++t)
                 for (auto* e : *mf.getTrack (t))
                     if (e->message.isNoteOn()) { ++total; if (t == 1 && e->message.getChannel() == 2) ++ch2; }
-        check (ok && total == 3 && ch2 == 1, "two-hand MIDI export: two tracks, left hand on channel 2");
+        check (ok && total == 3 && ch2 == 1, "multi-track MIDI writer: two tracks, second on channel 2");
         f.deleteFile();
     }
 
 
     // ======================================================================== 3.0 (Bardbarian edition)
-    // ---- every saga generates in-scale material for both hands, in its own metre
+    // ---- every saga generates in-scale material in its own metre
     for (int saga = 0; saga < Generator::sagaNames().size(); ++saga)
     {
         Clip c;
         Generator::applySaga (c, saga);
         const auto& sd = Generator::sagaDefaults (saga);
-        GenParams g2; g2.mode = sd.rhMode; g2.style = sd.rhStyle; g2.density = sd.density; g2.seed = 40 + saga;
-        auto rh = Generator::generate (c, g2);
-        GenParams lg; lg.mode = sd.lhMode; lg.style = sd.lhStyle; lg.density = sd.lhDensity; lg.seed = 50 + saga;
-        auto lh = Generator::generateLeftHand (rh, lg, 1);
-        bool ok = ! rh.notes.empty() && ! lh.notes.empty() && rh.saga == saga && rh.sig == sd.sig && std::abs (rh.bpm - sd.bpm) < 1e-9;
-        for (auto& n : rh.notes) ok &= Theory::isInScale (n.pitch, rh.key, rh.scale()) && n.start < rh.lengthBeats + 1e-9;
-        // Tritone Stabs is deliberately chromatic (root + tritone): everything else stays in the mode
-        const bool chromatic = sd.lhMode == GenMode::Arp && Generator::arpStyles()[sd.lhStyle] == "Tritone Stabs";
-        for (auto& n : lh.notes) ok &= chromatic || Theory::isInScale (n.pitch, lh.key, lh.scale());
-        ok &= presetByName (sd.rhPreset).name == juce::String (sd.rhPreset) && presetByName (sd.lhPreset).name == juce::String (sd.lhPreset);
-        check (ok, (juce::String ("saga ") + Generator::sagaNames()[saga] + ": both hands in scale, metre, tempo and presets").toRawUTF8());
+        GenParams g2; g2.mode = sd.mode; g2.style = sd.style; g2.density = sd.density; g2.seed = 40 + saga;
+        auto x = Generator::generate (c, g2);
+        bool ok = ! x.notes.empty() && x.saga == saga && x.sig == sd.sig && std::abs (x.bpm - sd.bpm) < 1e-9;
+        for (auto& n : x.notes) ok &= Theory::isInScale (n.pitch, x.key, x.scale()) && n.start < x.lengthBeats + 1e-9;
+        ok &= presetByName (sd.preset).name == juce::String (sd.preset);
+        check (ok, (juce::String ("saga ") + Generator::sagaNames()[saga] + ": in scale, metre, tempo and preset").toRawUTF8());
+    }
+    // ---- song sections shape the MIDI
+    {
+        Clip c; Generator::applySaga (c, 0);
+        auto gen = [&c] (int section, juce::int64 seed = 900)
+        {
+            GenParams g2; g2.mode = GenMode::Arp; g2.style = 0; g2.density = 0.6f; g2.range = 0.4f; g2.lengthBars = 4; g2.seed = seed; g2.section = section;
+            return Generator::generate (c, g2);
+        };
+        auto meanVel = [] (const Clip& x) { double v = 0; for (auto& n : x.notes) v += n.velocity; return v / juce::jmax (1, (int) x.notes.size()); };
+        auto verse = gen (Generator::SectionVerse), chorus = gen (Generator::SectionChorus), intro = gen (Generator::SectionIntro),
+             breakdown = gen (Generator::SectionBreakdown), climax = gen (Generator::SectionClimax), ending = gen (Generator::SectionEnding),
+             bridge = gen (Generator::SectionBridge), build = gen (Generator::SectionBuildUp), pre = gen (Generator::SectionPreChorus);
+        check (chorus.notes.size() > verse.notes.size() && meanVel (chorus) > meanVel (verse) + 0.05,
+               "Chorus is denser and louder than the Verse");
+        check (breakdown.notes.size() < verse.notes.size() && meanVel (breakdown) < meanVel (verse) - 0.1,
+               "Breakdown is sparser and softer than the Verse");
+        check (meanVel (climax) >= 0.85 && climax.notes.size() > chorus.notes.size() / 2, "Climax is fortissimo throughout");
+        {
+            // Intro: soft first half, louder second half, low tonic pedal at the start
+            double a = 0, b = 0; int na = 0, nb = 0; bool pedal = false;
+            for (auto& n : intro.notes)
+            {
+                if (n.start < intro.lengthBeats / 2) { a += n.velocity; ++na; } else { b += n.velocity; ++nb; }
+                if (n.start == 0.0 && n.pitch == intro.rootMidi() - 12) pedal = true;
+            }
+            check (pedal && na > 0 && nb > 0 && b / nb > a / na, "Intro: tonic pedal under a soft start that grows");
+        }
+        {
+            // Ending: last bar is one fortissimo tonic chord and the progression ends on i
+            const double last = ending.lengthBeats - ending.beatsPerBar();
+            bool ok = ending.progression.back() == 0;
+            int inLast = 0;
+            for (auto& n : ending.notes)
+                if (n.start >= last - 1e-9) { ++inLast; ok &= n.start == last && n.velocity >= 0.99f && (n.pitch - ending.rootMidi() + 120) % 12 != 1; }
+            check (ok && inLast == 4, "Ending: finishes on a held fortissimo tonic chord (progression ends on i)");
+        }
+        {
+            // Bridge: harmony a sixth up (i -> VI), and switching back restores the verse progression
+            bool shifted = bridge.progression.size() == verse.progression.size();
+            for (size_t i = 0; shifted && i < verse.progression.size(); ++i) shifted &= bridge.progression[i] == (verse.progression[i] + 5) % 7;
+            GenParams g2; g2.seed = 900; g2.section = Generator::SectionVerse;
+            auto back = Generator::generate (bridge, g2);
+            check (shifted && back.progression == verse.progression && bridge.section == Generator::SectionBridge,
+                   "Bridge moves the harmony to VI and back again without drifting");
+        }
+        {
+            const double last = build.lengthBeats - build.beatsPerBar();
+            int roll = 0; float lastVel = 0;
+            for (auto& n : build.notes) if (n.start >= last - 1e-9) { ++roll; lastVel = juce::jmax (lastVel, n.velocity); }
+            check (roll >= 8 && lastVel >= 0.95f, "Build-Up ends in a hammering fortissimo roll");
+        }
+        {
+            const double from = pre.lengthBeats - 1.0;
+            std::vector<int> pickup;
+            for (auto& n : pre.notes) if (n.start >= from - 1e-9) pickup.push_back (n.pitch);
+            check (pickup.size() == 4 && std::is_sorted (pickup.begin(), pickup.end()), "Pre-Chorus ends on a rising pickup");
+        }
+        bool allInScale = true;
+        for (int sec = 0; sec < Generator::NumSections; ++sec)
+            for (auto& n : gen (sec).notes) allInScale &= Theory::isInScale (n.pitch, c.key, c.scale());
+        check (allInScale && Generator::sectionNames().size() == Generator::NumSections, "every section stays in the mode");
+        check (gen (Generator::SectionChorus, 5).notes == gen (Generator::SectionChorus, 5).notes, "sections are deterministic for a seed");
     }
     // ---- every arp and motif style produces notes in a mixed metre
     {
@@ -479,33 +502,34 @@ int main (int argc, char** argv)
     auto outDir = juce::File::getCurrentWorkingDirectory().getChildFile (argc > 1 ? argv[1] : "docs/audio");
     outDir.createDirectory();
 
-    // Two-hand demos. nullptr / -1 fields take the saga's defaults.
+    // nullptr / -1 fields take the saga's defaults
     struct BardDemo
     {
-        const char* title; int saga; juce::int64 seed;
-        const char* rhStyle; const char* rhPreset; const char* lhStyle; const char* lhPreset;
+        const char* title; int saga; int section; juce::int64 seed;
+        const char* style; const char* preset;
         int lengthBars; int passes;
-        const char* chord; const char* lhChord; int strumType; double strumMs;
+        const char* chord; int strumType; double strumMs;
         const char* mixer; const char* feature;
     };
     const std::vector<BardDemo> demos {
-        { "Forge March: horn call over gear ostinato",  0, 101, nullptr, nullptr, nullptr, nullptr, 4, 2, nullptr, nullptr, 0, 0, "Battle Master", "12/8+10/8 mixed metre, Thunder Horns + Thunder Low Strings" },
-        { "Wheel of Toil: hammer & anvil",               1, 202, nullptr, nullptr, nullptr, nullptr, 4, 2, nullptr, nullptr, 0, 0, "Battle Master", "Grinding Wheel strings over timpani & gran cassa power octaves" },
-        { "Riders of Wrath: barked chant",               2, 303, nullptr, nullptr, nullptr, nullptr, 4, 2, nullptr, nullptr, 0, 0, "Thunder Hall",  "D Phrygian 4/4+3/4, Chant of Doom choir, tritone tuba stabs" },
-        { "Steel Fanfare: heroic call",                  3, 404, nullptr, nullptr, nullptr, nullptr, 4, 2, nullptr, nullptr, 0, 0, "Battle Master", "Heroic Fanfare brass over a war-timpani roll" },
-        { "Tender Oath: love theme",                     4, 505, nullptr, nullptr, nullptr, nullptr, 4, 2, nullptr, nullptr, 0, 0, "Thunder Hall",  "The quiet contrast: solo oboe over open-fifth strings" },
-        { "Funeral Pyre: leitmotif chorale",             5, 606, nullptr, nullptr, nullptr, nullptr, 4, 1, nullptr, nullptr, 0, 0, "Thunder Hall",  "Composer leitmotif A sung by the Funeral Choir, Pyre Chorale below" },
-        { "Hyborian Battle: 7/8+9/8 onslaught",          6, 707, nullptr, nullptr, nullptr, nullptr, 4, 2, nullptr, nullptr, 0, 0, "Battle Master", "Battle Strings ostinato, Battle Drums on the left hand" },
-        { "Galloping triplets, brass doubled",           6, 808, "Galloping Triplets", "Marcato War Brass", "Power Octaves", "Doom Tuba", 4, 2, nullptr, nullptr, 0, 0, "Battle Master", "Arp / Galloping Triplets on a 1/3 grid" },
-        { "Dies Irae for choir & trombones",             2, 909, "Dies Irae", "Choir & Trombones", "Timpani Roll", "War Timpani", 4, 1, nullptr, nullptr, 0, 0, "Thunder Hall", "Motif / Dies Irae (the public-domain chant), Choir & Trombones" },
-        { "Chord mode: power-chord horn stabs",          0, 1010, "Power Octaves", "Thunderous Tutti", "Gear Ostinato", "Battle Drums", 4, 2, "Power (5th)", nullptr, (int) StrumType::Down, 25.0, "Battle Master", "Play As Chord (Power 5th) + tight Down strum on the Tutti" },
-        { "Score ostinato from the composer",            1, 1111, "Score Ostinato", "Battle Strings", "Hammer & Anvil", "Anvil Forge", 4, 2, nullptr, nullptr, 0, 0, "Battle Master", "Arp / Score Ostinato: the string part of a composed cue" },
-        { "Leitmotif B, steel & thunder",                3, 1212, "Leitmotif B (Score)", "Steel & Thunder", "Open Fifths", "Low Strings Ostinato", 4, 1, nullptr, nullptr, 0, 0, "Thunder Hall", "Motif / Leitmotif B from the composer, Steel & Thunder tutti" },
+        { "Forge March: Intro",            0, Generator::SectionIntro,     101, nullptr, nullptr, 4, 1, nullptr, 0, 0, "Battle Master", "Intro: sparse and soft over a low tonic pedal, growing" },
+        { "Forge March: Verse",            0, Generator::SectionVerse,     101, nullptr, nullptr, 4, 1, nullptr, 0, 0, "Battle Master", "Verse: the horn call as written (same seed as the Intro)" },
+        { "Forge March: Chorus",           0, Generator::SectionChorus,    101, nullptr, nullptr, 4, 1, nullptr, 0, 0, "Battle Master", "Chorus: denser, louder, accents doubled an octave down" },
+        { "Wheel of Toil: Pre-Chorus",     1, Generator::SectionPreChorus, 202, nullptr, nullptr, 4, 1, nullptr, 0, 0, "Battle Master", "Pre-Chorus: crescendo and a rising pickup" },
+        { "Riders of Wrath: Bridge",       2, Generator::SectionBridge,    303, nullptr, nullptr, 4, 1, nullptr, 0, 0, "Thunder Hall",  "Bridge: the chant over the relative-major side (i -> VI)" },
+        { "Steel Fanfare: Climax",         3, Generator::SectionClimax,    404, nullptr, nullptr, 4, 1, nullptr, 0, 0, "Battle Master", "Climax: everything marcato, top line doubled up" },
+        { "Tender Oath: Breakdown",        4, Generator::SectionBreakdown, 505, nullptr, nullptr, 4, 1, nullptr, 0, 0, "Thunder Hall",  "Breakdown: stripped back, low and sustained" },
+        { "Funeral Pyre: Ending",          5, Generator::SectionEnding,    606, nullptr, nullptr, 4, 1, nullptr, 0, 0, "Thunder Hall",  "Ending: broadens into a final fortissimo tonic chord" },
+        { "Hyborian Battle: Build-Up",     6, Generator::SectionBuildUp,   707, nullptr, nullptr, 4, 1, nullptr, 0, 0, "Battle Master", "Build-Up: from almost nothing to a hammering roll" },
+        { "Hyborian Battle: Chorus",       6, Generator::SectionChorus,    808, "Galloping Triplets", "Marcato War Brass", 4, 1, nullptr, 0, 0, "Battle Master", "Chorus + Galloping Triplets on Marcato War Brass" },
+        { "Chord mode: power-chord stabs", 0, Generator::SectionChorus,    1010, "Power Octaves", "Thunderous Tutti", 4, 1, "Power (5th)", (int) StrumType::Down, 25.0, "Battle Master", "Play As Chord (Power 5th) + tight Down strum" },
+        { "Dies Irae: Verse",              2, Generator::SectionVerse,     909, "Dies Irae", "Choir & Trombones", 4, 1, nullptr, 0, 0, "Thunder Hall", "Motif / Dies Irae (the public-domain chant)" },
     };
 
     juce::String index;
-    index << "| # | Generated name | Demo | Right hand + left hand | Figure | Key & metre | BPM | Shows |\n|---|---|---|---|---|---|---|---|\n";
+    index << "| # | Generated name | Demo | Section | Instrument | Figure | Key & metre | BPM | Shows |\n|---|---|---|---|---|---|---|---|---|\n";
     int num = 1;
+    std::vector<Clip> forge;   // the Forge March sections, chained into one pattern below
     for (auto& d : demos)
     {
         const auto& sd = Generator::sagaDefaults (d.saga);
@@ -513,45 +537,26 @@ int main (int argc, char** argv)
         Generator::applySaga (ctx, d.saga);
 
         GenParams gp;
-        gp.mode = sd.rhMode; gp.style = sd.rhStyle;
-        if (d.rhStyle != nullptr)
+        gp.mode = sd.mode; gp.style = sd.style;
+        if (d.style != nullptr)
         {
-            const bool isArp = Generator::arpStyles().contains (d.rhStyle);
-            gp.mode = isArp ? GenMode::Arp : GenMode::Motif;
-            gp.style = juce::jmax (0, Generator::stylesFor (gp.mode).indexOf (d.rhStyle));
+            gp.mode = Generator::arpStyles().contains (d.style) ? GenMode::Arp : GenMode::Motif;
+            gp.style = juce::jmax (0, Generator::stylesFor (gp.mode).indexOf (d.style));
         }
-        gp.density = sd.density; gp.range = 0.4f; gp.lengthBars = d.lengthBars; gp.seed = d.seed;
-        auto rh = Generator::generate (ctx, gp);
-
-        GenParams lg;
-        lg.mode = sd.lhMode; lg.style = sd.lhStyle;
-        if (d.lhStyle != nullptr)
-        {
-            const bool isArp = Generator::arpStyles().contains (d.lhStyle);
-            lg.mode = isArp ? GenMode::Arp : GenMode::Motif;
-            lg.style = juce::jmax (0, Generator::stylesFor (lg.mode).indexOf (d.lhStyle));
-        }
-        lg.density = sd.lhDensity; lg.range = 0.25f; lg.seed = d.seed + 1;
-        auto lh = Generator::generateLeftHand (rh, lg, 1);
-        Generator::applyLoopEnd (rh, 0.125 * rh.beatsPerBar());
+        gp.density = sd.density; gp.range = 0.4f; gp.lengthBars = d.lengthBars; gp.seed = d.seed; gp.section = d.section;
+        auto clip = Generator::generate (ctx, gp);
+        if (d.section != Generator::SectionEnding) Generator::applyLoopEnd (clip, 0.125 * clip.beatsPerBar());
+        if (d.saga == 0 && d.style == nullptr) forge.push_back (clip);
 
         ArpPlayer::Settings rs;
         rs.chordMode = d.chord != nullptr; rs.chordType = d.chord ? chordByName (d.chord) : 0;
         rs.strumType = d.strumType; rs.strumMs = d.strumMs;
-        auto ls = rs;
-        ls.chordMode = d.lhChord != nullptr; ls.chordType = d.lhChord ? chordByName (d.lhChord) : 0;
-        ls.strumType = 0;
-        std::vector<Clip> baked { OfflineRenderer::bake (rh, rs, d.passes), OfflineRenderer::bake (lh, ls, d.passes) };
+        auto baked = OfflineRenderer::bake (clip, rs, d.passes);
 
-        const char* rhName = d.rhPreset ? d.rhPreset : sd.rhPreset;
-        const char* lhName = d.lhPreset ? d.lhPreset : sd.lhPreset;
-        auto spOf = [] (const char* name)
-        {
-            auto sp = defaultsOf (SynthParams::descriptors());
-            applyValues (sp, SynthParams::descriptors(), presetByName (name).values);
-            return sp;
-        };
-        const auto& rp = presetByName (rhName);
+        const char* presetName = d.preset ? d.preset : sd.preset;
+        auto sp = defaultsOf (SynthParams::descriptors());
+        applyValues (sp, SynthParams::descriptors(), presetByName (presetName).values);
+        const auto& rp = presetByName (presetName);
         auto fp = defaultsOf (FxParams::descriptors());
         const auto& eq = FxChain::eqPresets()[(size_t) FxChain::eqPresetForCategory (rp.category)];
         fp.eqLowCut = eq.lowCut; fp.eqLowGain = eq.lowGain; fp.eqMidFreq = eq.midFreq; fp.eqMidGain = eq.midGain;
@@ -559,25 +564,50 @@ int main (int argc, char** argv)
         FxChain::applyMixerPreset (fp, mixerByName (d.mixer));
 
         const double sr = 44100.0;
-        std::vector<juce::AudioBuffer<float>> parts { OfflineRenderer::renderDry (baked[0], spOf (rhName), sr, 5.0),
-                                                      OfflineRenderer::renderDry (baked[1], spOf (lhName), sr, 5.0) };
-        auto audio = OfflineRenderer::mixAndMaster (parts, { 0.0f, -2.0f }, fp, rh.bpm, sr, true);
-        OfflineRenderer::normalise (audio, -2.0f);   // 2 dB headroom: MP3 encoding adds inter-sample overshoot
+        std::vector<juce::AudioBuffer<float>> parts { OfflineRenderer::renderDry (baked, sp, sr, 5.0) };
+        auto audio = OfflineRenderer::mixAndMaster (parts, { 0.0f }, fp, clip.bpm, sr, true);
+        capPeak (audio, -2.0f);   // 2 dB headroom (MP3 overshoot); never boosted, so sections keep their dynamics
 
-        const auto base = ClipIO::exportBaseName (baked[0]);
+        const auto base = ClipIO::exportBaseName (baked);
         const auto fileName = juce::String (num).paddedLeft ('0', 2) + "-" + slug (base) + ".mp3";
         auto f = outDir.getChildFile (fileName);
         const bool ok = OfflineRenderer::writeAudioFile (audio, sr, f);
-        ClipIO::writeMidiTracks (baked, f.withFileExtension ("mid"));
-        std::cout << (ok ? "wrote " : "FAILED ") << f.getFullPathName() << "  (RH " << baked[0].notes.size() << " / LH "
-                  << baked[1].notes.size() << " notes, \"" << rh.name << "\", " << audio.getNumSamples() / sr << " s)\n";
-        index << "| " << num << " | **" << rh.name << "** | [" << d.title << "](docs/audio/" << fileName << ") · [MIDI](docs/audio/"
-              << f.withFileExtension ("mid").getFileName() << ") | " << rhName << " + " << lhName << " | "
+        ClipIO::writeMidi (baked, f.withFileExtension ("mid"));
+        std::cout << (ok ? "wrote " : "FAILED ") << f.getFullPathName() << "  (" << baked.notes.size() << " notes, \""
+                  << clip.name << "\", " << audio.getNumSamples() / sr << " s)\n";
+        index << "| " << num << " | **" << clip.name << "** | [" << d.title << "](docs/audio/" << fileName << ") · [MIDI](docs/audio/"
+              << f.withFileExtension ("mid").getFileName() << ") | " << Generator::sectionNames()[d.section] << " | " << presetName << " | "
               << (gp.mode == GenMode::Arp ? "Arp" : "Motif") << " / " << Generator::stylesFor (gp.mode)[gp.style]
               << (d.chord ? juce::String (" (chord: ") + d.chord + ")" : juce::String())
-              << " | " << Theory::keyNames()[rh.key] << " " << Theory::scales()[(size_t) rh.scaleIndex].name << ", " << Theory::timeSigName (rh.sig)
-              << " | " << (int) rh.bpm << " | " << d.feature << " |\n";
+              << " | " << Theory::keyNames()[clip.key] << " " << Theory::scales()[(size_t) clip.scaleIndex].name << ", " << Theory::timeSigName (clip.sig)
+              << " | " << (int) clip.bpm << " | " << d.feature << " |\n";
         ++num;
+    }
+
+    // ---- a pattern chain: Intro, Verse, Chorus x2 of the Forge March, as the Patterns tab plays and exports it
+    if (forge.size() == 3)
+    {
+        auto chain = Transforms::chain ({ forge[0], forge[1], forge[2] }, { 1, 1, 2 });
+        chain.name = "Forge March Pattern Chain";
+        auto baked = OfflineRenderer::bake (chain, ArpPlayer::Settings(), 1);
+        auto sp = defaultsOf (SynthParams::descriptors());
+        applyValues (sp, SynthParams::descriptors(), presetByName (Generator::sagaDefaults (0).preset).values);
+        auto fp = defaultsOf (FxParams::descriptors());
+        FxChain::applyMixerPreset (fp, mixerByName ("Battle Master"));
+        const double sr = 44100.0;
+        std::vector<juce::AudioBuffer<float>> parts { OfflineRenderer::renderDry (baked, sp, sr, 5.0) };
+        auto audio = OfflineRenderer::mixAndMaster (parts, { 0.0f }, fp, chain.bpm, sr, true);
+        capPeak (audio, -2.0f);
+        const auto fileName = juce::String (num).paddedLeft ('0', 2) + "-" + slug (ClipIO::exportBaseName (baked)) + ".mp3";
+        auto f = outDir.getChildFile (fileName);
+        const bool ok = OfflineRenderer::writeAudioFile (audio, sr, f);
+        ClipIO::writeMidi (baked, f.withFileExtension ("mid"));
+        std::cout << (ok ? "wrote " : "FAILED ") << f.getFullPathName() << "  (pattern chain, " << audio.getNumSamples() / sr << " s)\n";
+        index << "| " << num << " | **" << chain.name << "** | [Pattern chain: Intro, Verse, Chorus x2](docs/audio/" << fileName
+              << ") · [MIDI](docs/audio/" << f.withFileExtension ("mid").getFileName() << ") | Intro → Verse → Chorus ×2 | "
+              << Generator::sagaDefaults (0).preset << " | Motif / Horn Call | " << Theory::keyNames()[chain.key] << " "
+              << Theory::scales()[(size_t) chain.scaleIndex].name << ", " << Theory::timeSigName (chain.sig) << " | " << (int) chain.bpm
+              << " | Demos 1–3 chained in the Patterns tab and exported as one file |\n";
     }
     outDir.getChildFile ("index.md").replaceWithText (index);
     std::cout << index;

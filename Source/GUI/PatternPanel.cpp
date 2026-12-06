@@ -34,6 +34,11 @@ void PatternPanel::ChainModel::paintListBoxItem (int row, juce::Graphics& g, int
     const auto& t = th (o);
     const auto& e = o.proc.chain[(size_t) row];
     if (sel) { g.setColour (t.accent.withAlpha (0.55f)); g.fillRoundedRectangle (1, 1, (float) w - 2, (float) h - 2, 4); }
+    if (row == o.playingRow)
+    {
+        g.setColour (t.accent2.withAlpha (0.45f));
+        g.fillRoundedRectangle (1, 1, (float) w - 2, (float) h - 2, 4);
+    }
     juce::String name = (e.clipIndex >= 0 && e.clipIndex < (int) o.proc.library.size()) ? o.proc.library[(size_t) e.clipIndex].name : "(missing clip)";
     g.setColour (t.text);
     g.setFont (juce::Font (juce::FontOptions (14.0f, row == 0 ? juce::Font::bold : juce::Font::plain)));
@@ -52,8 +57,41 @@ PatternPanel::PatternPanel (BardbarianProcessor& p) : proc (p)
         addAndMakeVisible (*l);
     }
     chainList.setMultipleSelectionEnabled (false);
-    for (auto* b : { &saveClip, &loadClip, &deleteClip, &selectBtn, &selectAll, &addToChain, &up, &down, &remove, &repPlus, &repMinus, &clearChain, &build })
+    for (auto* b : { &saveClip, &loadClip, &deleteClip, &selectBtn, &selectAll, &addToChain, &up, &down, &remove, &repPlus, &repMinus, &clearChain, &build,
+                     &addSeq, &exportMidiBtn, &exportMp3Btn, &exportWavBtn })
         addAndMakeVisible (*b);
+    for (auto* c : { (juce::Component*) &playBtn, (juce::Component*) &stopBtn, (juce::Component*) &dragZone })
+        addAndMakeVisible (*c);
+
+    addSeq.setTooltip ("Save the clip that is in the sequencer to the library and add it to the end of the chain");
+    addSeq.onClick = [this]
+    {
+        proc.addCurrentToChain();
+        refresh();
+        if (onStatus) onStatus ("Added \"" + proc.getClip().name + "\" to the pattern chain (part " + juce::String (proc.chain.size()) + ")");
+    };
+    playBtn.setClickingTogglesState (true);
+    playBtn.setTooltip ("Play the pattern chain from the start (LOOP / SINGLE decide whether it repeats)");
+    playBtn.onClick = [this]
+    {
+        if (playBtn.getToggleState())
+        {
+            if (proc.chain.empty()) { playBtn.setToggleState (false, juce::dontSendNotification); if (onStatus) onStatus ("Add clips to the chain first"); return; }
+            proc.playChain();
+            if (onStatus) onStatus ("Playing the pattern chain");
+        }
+        else proc.stopChain();
+    };
+    stopBtn.setTooltip ("Stop the pattern chain");
+    stopBtn.onClick = [this] { proc.stopChain(); playBtn.setToggleState (false, juce::dontSendNotification); };
+    exportMidiBtn.setTooltip ("Export the whole pattern chain as MIDI (what you hear: chords, strum, octave)");
+    exportMp3Btn.setTooltip ("Render the pattern chain and export MP3 (instrument, FX and Mixer)");
+    exportWavBtn.setTooltip ("Render the pattern chain and export WAV (instrument, FX and Mixer)");
+    exportMidiBtn.onClick = [this] { exportChain ("mid"); };
+    exportMp3Btn.onClick = [this] { exportChain ("mp3"); };
+    exportWavBtn.onClick = [this] { exportChain ("wav"); };
+    dragZone.setTooltip ("Drag the whole pattern chain into your DAW as a MIDI file");
+    dragZone.makeFile = [this] { return proc.writeTempMidiForDrag (proc.chainClip()); };
     build.setToggleState (true, juce::dontSendNotification);
     selectBtn.setTooltip ("Toggle selection of the highlighted clip (multi-select)");
 
@@ -134,9 +172,54 @@ PatternPanel::PatternPanel (BardbarianProcessor& p) : proc (p)
 
     proc.addChangeListener (this);
     refresh();
+    startTimerHz (15);
 }
 
 PatternPanel::~PatternPanel() { proc.removeChangeListener (this); }
+
+void PatternPanel::timerCallback()
+{
+    const bool on = proc.isChainPlaying();
+    if (playBtn.getToggleState() != on) playBtn.setToggleState (on, juce::dontSendNotification);
+    int row = -1;
+    if (on)
+    {
+        // which chain part is sounding: walk the parts' lengths (repeats included)
+        const double ph = proc.getChainPlayheadBeat();
+        double acc = 0;
+        for (int i = 0; i < (int) proc.chain.size(); ++i)
+        {
+            const auto& e = proc.chain[(size_t) i];
+            if (e.clipIndex < 0 || e.clipIndex >= (int) proc.library.size()) continue;
+            acc += proc.library[(size_t) e.clipIndex].lengthBeats * e.repeats;
+            if (ph < acc) { row = i; break; }
+        }
+    }
+    if (row != playingRow) { playingRow = row; chainList.repaint(); }
+}
+
+void PatternPanel::exportChain (const juce::String& ext)
+{
+    if (proc.chain.empty()) { if (onStatus) onStatus ("Add clips to the chain first"); return; }
+    const auto clip = proc.chainClip();
+    auto def = ClipIO::userSubDir ("Exports").getChildFile (ClipIO::safeFileName (proc.exportBaseName (clip)) + "." + ext);
+    chooser = std::make_unique<juce::FileChooser> ("Export pattern chain", def, "*." + ext);
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+        [this, ext, clip] (const juce::FileChooser& fc)
+        {
+            auto f = fc.getResult();
+            if (f == juce::File()) return;
+            f = f.withFileExtension (ext);
+            bool ok = false;
+            if (ext == "mid") ok = proc.exportClipMidi (clip, f);
+            else
+            {
+                if (onStatus) onStatus ("Rendering " + f.getFileName() + "...");
+                ok = proc.exportClipAudio (clip, f, 1, 5.0);
+            }
+            if (onStatus) onStatus (ok ? "Exported pattern chain: " + f.getFileName() : "Pattern chain export failed");
+        });
+}
 
 void PatternPanel::applyChainContext()
 {
@@ -159,6 +242,9 @@ void PatternPanel::refresh()
     libList.repaint();
     chainList.repaint();
     const bool has = ! proc.chain.empty() && proc.chain.front().clipIndex < (int) proc.library.size();
+    for (auto* c : { (juce::Component*) &playBtn, (juce::Component*) &stopBtn, (juce::Component*) &exportMidiBtn,
+                     (juce::Component*) &exportMp3Btn, (juce::Component*) &exportWavBtn, (juce::Component*) &dragZone, (juce::Component*) &build })
+        c->setEnabled (has);
     for (auto* c : { (juce::Component*) &keyBox, (juce::Component*) &scaleBox, (juce::Component*) &progBox, (juce::Component*) &bpm })
         c->setEnabled (has);
     if (has)
@@ -174,7 +260,7 @@ void PatternPanel::refresh()
         chainInfo.setText ("Chain: " + juce::String (proc.chain.size()) + " parts, " + juce::String (beats / f.beatsPerBar(), 1)
                            + " bars. All parts follow the first clip's key, scale and BPM.", juce::dontSendNotification);
     }
-    else chainInfo.setText ("Save clips/recordings, select them, then add them to the chain.", juce::dontSendNotification);
+    else chainInfo.setText ("Press \"+ Add Sequencer To Chain\", or save clips, select them and add them to the chain.", juce::dontSendNotification);
 }
 
 void PatternPanel::paint (juce::Graphics& g)
@@ -188,9 +274,9 @@ void PatternPanel::paint (juce::Graphics& g)
 void PatternPanel::resized()
 {
     auto r = getLocalBounds().reduced (6);
-    libArea = r.removeFromLeft (r.getWidth() * 45 / 100);
+    libArea = r.removeFromLeft (r.getWidth() * 38 / 100);
     r.removeFromLeft (6);
-    ctxArea = r.removeFromRight (300);
+    ctxArea = r.removeFromRight (280);
     r.removeFromRight (6);
     chainArea = r;
 
@@ -204,6 +290,17 @@ void PatternPanel::resized()
     }
     {
         auto a = chainArea.reduced (8).withTrimmedTop (16);
+        // top row: transport, add the sequencer clip, export
+        auto top = a.removeFromTop (30);
+        playBtn.setBounds (top.removeFromLeft (38).reduced (2, 1));
+        stopBtn.setBounds (top.removeFromLeft (38).reduced (2, 1));
+        top.removeFromLeft (6);
+        addSeq.setBounds (top.removeFromLeft (190).reduced (2, 1));
+        exportWavBtn.setBounds (top.removeFromRight (50).reduced (2, 1));
+        exportMp3Btn.setBounds (top.removeFromRight (50).reduced (2, 1));
+        exportMidiBtn.setBounds (top.removeFromRight (50).reduced (2, 1));
+        dragZone.setBounds (top.removeFromRight (96).reduced (2, 0));
+        a.removeFromTop (4);
         auto btns = a.removeFromBottom (30);
         const int bw = btns.getWidth() / 8;
         for (auto* b : { &up, &down, &remove, &repPlus, &repMinus, &clearChain })

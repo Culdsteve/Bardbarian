@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Bardbarian VERSION 3.0.0 LANGUAGES C CXX)
+project(Bardbarian VERSION 3.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -118,7 +118,6 @@ if(BARD_BUILD_PLUGIN)
         Source/GUI/FxPanel.cpp
         Source/GUI/PatternPanel.cpp
         Source/GUI/InstrumentPanel.cpp
-        Source/GUI/LeftHandPanel.cpp
         Source/GUI/BatchPanel.cpp)
 
     target_include_directories(Bardbarian PRIVATE Source)

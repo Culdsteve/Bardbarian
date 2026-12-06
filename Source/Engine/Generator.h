@@ -12,19 +12,19 @@ struct GenParams
     float range = 0.4f;     // 0..1  -> 1..4 octaves
     int lengthBars = 4;     // 1..16
     juce::int64 seed = 1;
+    int section = 1;        // Generator::Section (Verse = neutral)
 };
 
-/** Defaults a Bardbarian music style ("saga") brings: musical context plus the figures and
-    orchestral presets for both hands. */
+/** Defaults a Bardbarian music style ("saga") brings: musical context plus its figure and
+    orchestral preset. */
 struct SagaDefaults
 {
     int key, scaleIndex;
     TimeSig sig;
     double bpm;
     const char* progression;
-    GenMode rhMode; int rhStyle; const char* rhPreset;
-    GenMode lhMode; int lhStyle; const char* lhPreset;
-    float density, lhDensity;
+    GenMode mode; int style; const char* preset;
+    float density;
 };
 
 namespace Generator
@@ -37,6 +37,17 @@ namespace Generator
     /** Sets key, scale, metre, tempo and progression of `c` to the saga's (each unless locked). */
     void applySaga (Clip& c, int saga, const std::function<bool (const juce::String&)>& isLocked = {});
 
+    /** Song sections. The generated MIDI is shaped for the section: density, register, dynamics,
+        accents, harmony (the Bridge moves to the relative major side) and the way it starts / ends. */
+    enum Section { SectionIntro = 0, SectionVerse, SectionPreChorus, SectionChorus, SectionBridge,
+                   SectionBreakdown, SectionBuildUp, SectionClimax, SectionEnding, NumSections };
+    juce::StringArray sectionNames();
+    juce::String sectionDescription (int section);
+    /** The progression a section plays over a base progression (Bridge: every chord a sixth up, i -> VI). */
+    std::vector<int> sectionProgression (const std::vector<int>& base, int section);
+    /** Inverse of sectionProgression for the harmonic shift (Ending's final i is kept). */
+    std::vector<int> baseProgression (const std::vector<int>& prog, int section);
+
     juce::StringArray arpStyles();
     juce::StringArray motifStyles();
     juce::StringArray stylesFor (GenMode m);
@@ -48,10 +59,6 @@ namespace Generator
     Clip variation (const Clip& source, juce::Random& rng);
 
     int rangeOctaves (float range);
-
-    /** Left hand that matches a right-hand clip: same key, scale, signature, bpm, progression and
-        length, generated `octavesBelow` octaves lower with the left hand's own mode/style/density. */
-    Clip generateLeftHand (const Clip& rightHand, const GenParams& p, int octavesBelow = 2);
 
     /** Remove notes at random (0..1). Seeded: a higher amount removes a superset of the notes. */
     void applyRests (Clip&, float amount, juce::int64 seed);

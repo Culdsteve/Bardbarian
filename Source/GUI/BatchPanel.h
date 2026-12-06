@@ -4,7 +4,7 @@
 
 namespace arp
 {
-/** Batch tab: generate N random files (each hand's settings), plus export key / octave for every export. */
+/** Batch tab: generate N random files (current settings), plus export key / octave for every export. */
 class BatchPanel : public juce::Component, private juce::ChangeListener
 {
 public:

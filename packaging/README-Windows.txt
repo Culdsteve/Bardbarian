@@ -1,5 +1,5 @@
-BARDBARIAN 3 - epic barbarian arp & motif generator (Windows x64)
-=================================================================
+BARDBARIAN 3.1 - epic barbarian arp & motif generator (Windows x64)
+===================================================================
 Thunderous brass, horn sections, timpani, strings and choir for epic and
 battle music. Built-in hybrid orchestral engine, no samples needed.
 
@@ -22,17 +22,16 @@ QUICK START
   1. Pick a SAGA (the music style, top-left): Forge March, Wheel of Toil,
      Riders of Wrath, Steel Fanfare, Tender Oath, Funeral Pyre or
      Hyborian Battle. It sets key, mode, metre (12/8+10/8, 7/8+9/8 ...),
-     tempo, chord progression, both hands' figures and orchestra presets.
+     tempo, chord progression, figure and orchestra preset.
+     SECTION (below the saga): Intro, Verse, Pre-Chorus, Chorus, Bridge,
+     Breakdown, Build-Up, Climax or Ending. The notes fit the section.
   2. Press the big dice (or "Forge Arp / Motif").  Lock anything you want
      to keep (the saga too) before rolling.
   3. Press Play (or Space). LOOP / SINGLE chooses looping or one pass.
   4. Hold a key on your MIDI keyboard: the arp/motif plays in that key.
      "PLAY ARP AS CHORD" + Power (5th) turns every note into brass stabs;
-     Strum rolls them. OCTAVE shifts the hand.
-     LEFT HAND tab: the matching lower part (ostinato, timpani, drums ...)
-     with its own orchestra preset or a VST3. RIGHT / LEFT in the toolbar
-     picks which hand the sequencer edits.
-  5. Synth tab: each hand is an orchestral SECTION of up to three layered
+     Strum rolls them. OCTAVE shifts the part.
+  5. Synth tab: the instrument is an orchestral SECTION of up to three layered
      instruments (horns, trumpets, trombones, tuba, timpani, low/high
      strings, choir, oboe, percussion, flute) with octave and level per
      layer, a hall, and character knobs (brightness, attack, release,
@@ -45,6 +44,8 @@ QUICK START
   8. Export: MIDI / MP3 / WAV buttons or drag "DRAG MIDI" into your DAW.
      Files are named "Key Scale BPM - Name". Mixed metres are written as
      alternating time signatures. BATCH makes many files at once.
+     PATTERNS tab: "+ Add Sequencer To Chain" adds the current clip; Play /
+     Stop plays the chain; DRAG MIDI / MIDI / MP3 / WAV export the chain.
   9. Theme box (top bar): Bronze Age (default), Blood Moon, Iron Steppe,
      Serpent Temple, Ashen Pyre and eight more.
 

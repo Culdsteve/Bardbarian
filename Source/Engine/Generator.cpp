@@ -25,16 +25,15 @@ juce::String sagaDescription (int saga) { return bard::styleDescription (juce::j
 
 const SagaDefaults& sagaDefaults (int saga)
 {
-    //  key, scale (Theory::scales index), metre, BPM, progression,
-    //  right hand mode / style / preset, left hand mode / style / preset, densities
+    //  key, scale (Theory::scales index), metre, BPM, progression, mode / style / preset, density
     static const std::vector<SagaDefaults> d {
-        { 7, 1, { 12, 8, 10 }, 128, "i i VII VI",  GenMode::Motif, 2, "Thunder Horns",     GenMode::Arp, 0,  "Thunder Low Strings", 0.6f, 0.55f },
-        { 9, 1, { 4, 4 },      96,  "i VI VII i",  GenMode::Arp,   1, "Grinding Wheel",    GenMode::Arp, 4,  "Timpani & Gran Cassa", 0.7f, 0.45f },
-        { 2, 3, { 4, 4, 3 },   100, "i II i II",   GenMode::Motif, 4, "Chant of Doom",     GenMode::Arp, 8,  "Doom Tuba",           0.55f, 0.5f },
-        { 7, 1, { 4, 4 },      112, "III VII VI VII", GenMode::Motif, 3, "Heroic Fanfare", GenMode::Arp, 9,  "War Timpani",         0.6f, 0.5f },
-        { 2, 2, { 4, 4 },      62,  "i IV i VII",  GenMode::Motif, 6, "Solo Oboe",         GenMode::Arp, 3,  "Full Strings",        0.35f, 0.3f },
-        { 0, 1, { 4, 4 },      54,  "i iv i VI",   GenMode::Motif, 0, "Funeral Choir",     GenMode::Arp, 4,  "Pyre Chorale",        0.35f, 0.3f },
-        { 4, 1, { 7, 8, 9 },   150, "i VI VII i",  GenMode::Arp,   10, "Battle Strings",   GenMode::Arp, 1,  "Battle Drums",        0.75f, 0.55f },
+        { 7, 1, { 12, 8, 10 }, 128, "i i VII VI",     GenMode::Motif, 2,  "Thunder Horns",  0.6f },
+        { 9, 1, { 4, 4 },      96,  "i VI VII i",     GenMode::Arp,   1,  "Grinding Wheel", 0.7f },
+        { 2, 3, { 4, 4, 3 },   100, "i II i II",      GenMode::Motif, 4,  "Chant of Doom",  0.55f },
+        { 7, 1, { 4, 4 },      112, "III VII VI VII", GenMode::Motif, 3,  "Heroic Fanfare", 0.6f },
+        { 2, 2, { 4, 4 },      62,  "i IV i VII",     GenMode::Motif, 6,  "Solo Oboe",      0.35f },
+        { 0, 1, { 4, 4 },      54,  "i iv i VI",      GenMode::Motif, 0,  "Funeral Choir",  0.35f },
+        { 4, 1, { 7, 8, 9 },   150, "i VI VII i",     GenMode::Arp,   10, "Battle Strings", 0.75f },
     };
     return d[(size_t) juce::jlimit (0, (int) d.size() - 1, saga)];
 }
@@ -48,7 +47,45 @@ void applySaga (Clip& c, int saga, const std::function<bool (const juce::String&
     if (! locked ("scale"))       c.scaleIndex = d.scaleIndex;
     if (! locked ("sig"))         c.sig = d.sig;
     if (! locked ("bpm"))         c.bpm = d.bpm;
-    if (! locked ("progression")) c.progression = Theory::parseProgression (d.progression);
+    if (! locked ("progression")) c.progression = sectionProgression (Theory::parseProgression (d.progression), c.section);
+}
+
+// ============================================================================ song sections
+juce::StringArray sectionNames()
+{
+    return { "Intro", "Verse", "Pre-Chorus", "Chorus", "Bridge", "Breakdown", "Build-Up", "Climax", "Ending" };
+}
+
+juce::String sectionDescription (int section)
+{
+    static const juce::StringArray d {
+        "Intro: starts sparse and soft over a low tonic pedal, then grows into the figure",
+        "Verse: the figure as written, at a steady mezzo-forte",
+        "Pre-Chorus: thins out at the start, crescendos and ends on a rising pickup",
+        "Chorus: denser, wider, louder, accents doubled an octave below",
+        "Bridge: the harmony moves to the relative-major side (i -> VI), softer and more legato",
+        "Breakdown: stripped back, low and sustained",
+        "Build-Up: grows from almost nothing to fortissimo, ends in a hammering roll",
+        "Climax: full density and range, everything marcato, top notes doubled an octave up",
+        "Ending: the last bars thin out and broaden into a final fortissimo tonic chord",
+    };
+    return d[juce::jlimit (0, d.size() - 1, section)];
+}
+
+std::vector<int> sectionProgression (const std::vector<int>& base, int section)
+{
+    if (section != SectionBridge) return base;
+    std::vector<int> out;
+    for (auto d : base) out.push_back ((d + 5) % 7);   // i -> VI, VII -> V, VI -> IV ...
+    return out;
+}
+
+std::vector<int> baseProgression (const std::vector<int>& prog, int section)
+{
+    if (section != SectionBridge) return prog;
+    std::vector<int> out;
+    for (auto d : prog) out.push_back ((d + 2) % 7);
+    return out;
 }
 
 juce::StringArray arpStyles()
@@ -526,6 +563,197 @@ namespace
     }
 }
 
+namespace
+{
+    float ramp (double pos, float from, float to) { return from + (to - from) * (float) juce::jlimit (0.0, 1.0, pos); }
+
+    bool onBarStart (const Clip& c, double beat)
+    {
+        const double bpb = c.beatsPerBar();
+        const double inBar = std::fmod (beat, bpb);
+        return inBar < 1.0e-6 || bpb - inBar < 1.0e-6;
+    }
+
+    /** Keeps each note with probability keep(pos), never the bar downbeats; seeded per note. */
+    template <typename Fn>
+    void thin (Clip& c, juce::int64 seed, Fn keep)
+    {
+        juce::Random r (seed * 6151 + 3);
+        std::vector<Note> out;
+        for (auto& n : c.notes)
+        {
+            const float roll = r.nextFloat();
+            if (onBarStart (c, n.start) || roll < keep (n.start / juce::jmax (1.0e-6, c.lengthBeats))) out.push_back (n);
+        }
+        c.notes = out;
+    }
+
+    void clearFrom (Clip& c, double beat)
+    {
+        c.notes.erase (std::remove_if (c.notes.begin(), c.notes.end(), [beat] (const Note& n) { return n.start >= beat - 1.0e-9; }), c.notes.end());
+        for (auto& n : c.notes) n.length = juce::jmin (n.length, juce::jmax (0.0625, beat - n.start));
+    }
+
+    int chordRootPitch (const Clip& c, double beat, int octaveShift = 0)
+    {
+        return Theory::degreeToPitch (c.rootMidi() + 12 * octaveShift, c.scale(), c.degreeAtBeat (beat + 1.0e-4));
+    }
+
+    void addOctaveDoubling (Clip& c, float minVel, int direction)
+    {
+        std::vector<Note> extra;
+        int lo = 127, hi = 0;
+        for (auto& n : c.notes) { lo = juce::jmin (lo, n.pitch); hi = juce::jmax (hi, n.pitch); }
+        for (auto& n : c.notes)
+        {
+            if (n.velocity < minVel) continue;
+            const int p = n.pitch + 12 * direction;
+            if (p < 28 || p > 96) continue;
+            if (direction > 0 && n.pitch < hi - 4) continue;   // only the top line goes up
+            bool exists = false;
+            for (auto& o : c.notes) if (o.pitch == p && std::abs (o.start - n.start) < 1.0e-6) { exists = true; break; }
+            if (exists) continue;
+            Note d = n;
+            d.pitch = p;
+            d.velocity = n.velocity * 0.9f;
+            d.selected = false;
+            extra.push_back (d);
+        }
+        c.notes.insert (c.notes.end(), extra.begin(), extra.end());
+    }
+
+    void shapeSection (Clip& c, const GenParams& p)
+    {
+        const int sec = juce::jlimit (0, (int) NumSections - 1, p.section);
+        const double len = juce::jmax (1.0e-6, c.lengthBeats);
+        const double bpb = c.beatsPerBar();
+        const int bars = juce::jmax (1, (int) std::round (len / bpb));
+        const auto& sc = c.scale();
+        auto pos = [len] (const Note& n) { return n.start / len; };
+        auto scaleVel = [&c] (auto fn) { for (auto& n : c.notes) n.velocity = juce::jlimit (0.12f, 1.0f, fn (n)); };
+
+        switch (sec)
+        {
+            case SectionIntro:
+            {
+                thin (c, p.seed, [] (double x) { return ramp (x, 0.35f, 1.0f); });
+                scaleVel ([&] (const Note& n) { return n.velocity * ramp (pos (n), 0.55f, 0.9f); });
+                for (auto& n : c.notes) n.gate = juce::jmin (2.0f, n.gate * 1.15f);
+                // a low tonic pedal under the first half
+                for (int b = 0; b < juce::jmax (1, bars / 2); ++b)
+                {
+                    Note d;
+                    d.pitch = c.rootMidi() - 12;
+                    d.start = b * bpb;
+                    d.length = bpb;
+                    d.velocity = 0.42f + 0.06f * (float) b;
+                    c.notes.push_back (d);
+                }
+                break;
+            }
+            case SectionVerse:
+                scaleVel ([] (const Note& n) { return n.velocity * 0.88f; });
+                break;
+            case SectionPreChorus:
+            {
+                thin (c, p.seed, [] (double x) { return ramp (x, 0.5f, 1.0f); });
+                scaleVel ([&] (const Note& n) { return n.velocity * ramp (pos (n), 0.68f, 1.0f); });
+                // rising pickup into the next section over the last beat
+                const double from = len - 1.0;
+                clearFrom (c, from);
+                const int top = c.rootMidi() + 12;
+                const int topDeg = Theory::pitchToDegree (c.rootMidi(), sc, top);
+                for (int k = 0; k < 4; ++k)
+                {
+                    Note d;
+                    d.pitch = Theory::degreeToPitch (c.rootMidi(), sc, topDeg - 4 + k);
+                    d.start = from + 0.25 * k;
+                    d.length = 0.25;
+                    d.velocity = 0.78f + 0.07f * (float) k;
+                    c.notes.push_back (d);
+                }
+                break;
+            }
+            case SectionChorus:
+                scaleVel ([] (const Note& n) { return n.velocity * 1.1f + 0.05f; });
+                addOctaveDoubling (c, 0.9f, -1);
+                break;
+            case SectionBridge:
+                scaleVel ([] (const Note& n) { return n.velocity * 0.8f; });
+                for (auto& n : c.notes) n.gate = juce::jmin (2.0f, n.gate * 1.2f);
+                break;
+            case SectionBreakdown:
+            {
+                thin (c, p.seed, [] (double) { return 0.7f; });
+                double mean = 0;
+                for (auto& n : c.notes) mean += n.pitch;
+                mean /= juce::jmax (1, (int) c.notes.size());
+                const int shift = mean > c.rootMidi() + 3 ? -12 : 0;
+                for (auto& n : c.notes)
+                {
+                    n.pitch = juce::jlimit (24, 108, n.pitch + shift);
+                    n.velocity = juce::jlimit (0.12f, 1.0f, n.velocity * 0.62f);
+                    n.gate = juce::jmin (2.0f, n.gate * 1.6f);
+                }
+                break;
+            }
+            case SectionBuildUp:
+            {
+                thin (c, p.seed, [] (double x) { return ramp (x, 0.25f, 1.0f); });
+                scaleVel ([&] (const Note& n) { return ramp (pos (n), 0.5f, 1.0f) * (0.8f + 0.2f * n.velocity); });
+                // the last bar hammers the chord root: eighths, then sixteenths, crescendo
+                const double from = len - bpb;
+                clearFrom (c, from);
+                const int root = chordRootPitch (c, from);
+                double t = from;
+                while (t < len - 1.0e-6)
+                {
+                    const double x = (t - from) / bpb;
+                    const double step = x < 0.5 ? 0.5 : 0.25;
+                    Note d;
+                    d.pitch = root;
+                    d.start = t;
+                    d.length = step * 0.9;
+                    d.velocity = ramp (x, 0.7f, 1.0f);
+                    c.notes.push_back (d);
+                    if (x >= 0.5) { Note o = d; o.pitch = root - 12; o.velocity *= 0.9f; c.notes.push_back (o); }
+                    t += step;
+                }
+                break;
+            }
+            case SectionClimax:
+                scaleVel ([] (const Note& n) { return juce::jmax (0.88f, n.velocity * 1.15f); });
+                addOctaveDoubling (c, 0.93f, -1);
+                addOctaveDoubling (c, 0.93f, 1);
+                break;
+            case SectionEnding:
+            {
+                // broaden: the bar before the end thins and lengthens, then one final tonic chord
+                const double last = len - bpb;
+                thin (c, p.seed, [last, len, bpb] (double x) { return x * len < last - bpb ? 1.0f : 0.6f; });
+                clearFrom (c, last);
+                for (auto& n : c.notes)
+                    if (n.start >= last - bpb) { n.gate = juce::jmin (2.0f, n.gate * 1.4f); n.velocity = juce::jmin (1.0f, n.velocity * 1.05f); }
+                const int root = c.rootMidi();
+                const int fifth = Theory::degreeToPitch (root, sc, 4);
+                for (int pch : { root - 12, root, fifth, root + 12 })
+                {
+                    Note d;
+                    d.pitch = pch;
+                    d.start = last;
+                    d.length = bpb;
+                    d.velocity = 1.0f;
+                    d.gate = 0.95f;
+                    c.notes.push_back (d);
+                }
+                break;
+            }
+            default: break;
+        }
+        c.sortNotes();
+    }
+}
+
 Clip generate (const Clip& context, const GenParams& p)
 {
     Clip c = context;
@@ -535,9 +763,30 @@ Clip generate (const Clip& context, const GenParams& p)
     c.lengthBeats = juce::jlimit (1, 16, p.lengthBars) * c.beatsPerBar();
     c.grid = (p.mode == GenMode::Arp && p.style == Gallop) ? 1.0 / 3.0 : 0.25;
 
-    if (p.mode == GenMode::Arp) writeArp (c, p);
-    else writeMotif (c, p);
+    // harmony of the section (the context may already carry a section's progression)
+    const int sec = juce::jlimit (0, (int) NumSections - 1, p.section);
+    c.progression = sectionProgression (baseProgression (context.progression, context.section), sec);
+    c.section = sec;
+    if (sec == SectionEnding && ! c.progression.empty())
+    {
+        std::vector<int> prog;
+        for (int b = 0; b < c.numBars(); ++b) prog.push_back (c.progression[(size_t) b % c.progression.size()]);
+        prog.back() = 0;   // finish on i
+        c.progression = prog;
+    }
 
+    // how busy and wide the figure is in this section
+    auto q = p;
+    static const float densityMul[] = { 0.75f, 1.0f, 1.0f, 1.25f, 0.9f, 0.55f, 1.0f, 1.4f, 0.9f };
+    static const float rangeAdd[]   = { -0.1f, 0.0f, 0.05f, 0.2f, 0.0f, -0.2f, 0.1f, 0.35f, 0.0f };
+    q.density = juce::jlimit (0.05f, 1.0f, p.density * densityMul[sec] + (sec == SectionClimax ? 0.15f : 0.0f));
+    q.range = juce::jlimit (0.0f, 1.0f, p.range + rangeAdd[sec]);
+
+    if (q.mode == GenMode::Arp) writeArp (c, q);
+    else writeMotif (c, q);
+
+    c.clampToLength();
+    shapeSection (c, q);
     c.clampToLength();
     juce::Random nameR (p.seed * 31 + 17);
     c.name = NameGenerator::generate (c, nameR);
@@ -609,19 +858,6 @@ Clip variation (const Clip& src, juce::Random& rng)
     c.name = NameGenerator::generate (c, rng);
     return c;
 }
-Clip generateLeftHand (const Clip& rightHand, const GenParams& p, int octavesBelow)
-{
-    Clip ctx = rightHand;
-    ctx.notes.clear();
-    ctx.rootOctave = juce::jlimit (1, 6, rightHand.rootOctave - octavesBelow);
-    auto lp = p;
-    lp.lengthBars = juce::jmax (1, (int) std::round (rightHand.lengthBeats / rightHand.beatsPerBar()));
-    auto c = generate (ctx, lp);
-    c.name = rightHand.name;
-    c.grid = rightHand.grid;
-    return c;
-}
-
 void applyRests (Clip& c, float amount, juce::int64 seed)
 {
     amount = juce::jlimit (0.0f, 1.0f, amount);

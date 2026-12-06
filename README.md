@@ -1,46 +1,52 @@
-# Bardbarian 3
+# Bardbarian 3.1
 
-**Epic barbarian arp & motif generator.** Bardbarian 3 is a Windows VST3 instrument and standalone app, and the *Arpventcha Bardbarian edition*. It has Arpventcha's whole workflow: generator, piano roll, chord-play, two hands, recording, Patterns, VST3 hosting, Mixer and Batch export. All of it now drives Bardbarian's sample-free orchestra: **thunderous brass and horn sections, timpani, strings and choir** for epic and battle music.
+**Epic barbarian arp & motif generator.** Bardbarian 3 is a Windows VST3 instrument and standalone app, and the *Arpventcha Bardbarian edition*. It has Arpventcha's whole workflow: generator with song sections, piano roll, chord-play, recording, a playable Patterns chain, VST3 hosting, Mixer and Batch export. All of it now drives Bardbarian's sample-free orchestra: **thunderous brass and horn sections, timpani, strings and choir** for epic and battle music.
 
-### ⬇️ [Download for Windows (installer)](https://github.com/Culdsteve/Bardbarian/releases/download/v3.0.0/Bardbarian-3.0.0-Windows-x64-Setup-unsigned.exe) · [portable zip](https://github.com/Culdsteve/Bardbarian/releases/download/v3.0.0/Bardbarian-3.0.0-Windows-x64-Portable.zip) · [all downloads](https://github.com/Culdsteve/Bardbarian/releases/tag/v3.0.0)
+### ⬇️ [Download for Windows (installer)](https://github.com/Culdsteve/Bardbarian/releases/download/v3.1.0/Bardbarian-3.1.0-Windows-x64-Setup-unsigned.exe) · [portable zip](https://github.com/Culdsteve/Bardbarian/releases/download/v3.1.0/Bardbarian-3.1.0-Windows-x64-Portable.zip) · [all downloads](https://github.com/Culdsteve/Bardbarian/releases/tag/v3.1.0)
 
-The installer puts `Bardbarian.vst3` in `C:\Program Files\Common Files\VST3\` and adds the standalone app to the Start menu. It is not code-signed, so if SmartScreen warns, choose *More info → Run anyway*. The full spec is in [PROMPT.md](PROMPT.md), and quick-start notes are in [packaging/README-Windows.txt](packaging/README-Windows.txt).
+The installer puts `Bardbarian.vst3` in `C:\Program Files\Common Files\VST3\` and adds the standalone app to the Start menu. It is not code-signed, so if SmartScreen warns, choose *More info → Run anyway*. The 3.1 update prompt is in [PROMPT.md](PROMPT.md) (3.0: [docs/PROMPT-3.0.md](docs/PROMPT-3.0.md)), and quick-start notes are in [packaging/README-Windows.txt](packaging/README-Windows.txt).
 
-![Bardbarian 3, Bronze Age theme](docs/img/tab0.png)
+![Bardbarian 3.1, Bronze Age theme](docs/img/tab0.png)
+
+## What's new in 3.1
+
+- **Song sections.** A lockable **Section** box above the Arpeggio / Motif box: Intro, Verse, Pre-Chorus, Chorus, Bridge, Breakdown, Build-Up, Climax and Ending. The generated MIDI matches the section. An Intro thins out over a tonic pedal, a Chorus doubles its accents an octave down, a Bridge moves to the other side of the key, a Build-Up hammers into the next bar, and an Ending closes on a fortissimo tonic chord.
+- **Pattern chain.** Use **+ Add Sequencer To Chain** to add the clip in the sequencer straight to the chain. **Play / Stop** plays the chain, highlighting the current row, and the chain has its own **DRAG MIDI / MIDI / MP3 / WAV** export.
+- **One part.** The left hand / right hand split is gone. There is one sequencer and one instrument, as in the original Arpventcha style. Old sessions still load.
+- **Cleaner toolbar.** Select (a pointer arrow), Select All (a dotted square) and None (a cancel symbol) sit together. The keyboard and clock icons are gone.
+
+![Patterns tab: chain play / stop, add from sequencer, export](docs/img/tab3.png)
 
 ## What's new in 3.0
 
 - **Arpventcha's GUI and features** replace Bardbarian 2's loop-composer UI.
-- **Sagas.** The seven Bardbarian styles drive the generator: Forge March (12/8+10/8), Wheel of Toil, Riders of Wrath (Phrygian, 4/4+3/4), Steel Fanfare, Tender Oath, Funeral Pyre and Hyborian Battle (7/8+9/8). Each saga sets key, mode, metre, tempo, progression, both hands' figures and both hands' presets. It is lockable, and the dice stays inside it.
+- **Sagas.** The seven Bardbarian styles drive the generator: Forge March (12/8+10/8), Wheel of Toil, Riders of Wrath (Phrygian, 4/4+3/4), Steel Fanfare, Tender Oath, Funeral Pyre and Hyborian Battle (7/8+9/8). Each saga sets key, mode, metre, tempo, progression, figure and preset. It is lockable, and the dice stays inside it.
 - **Battle figures.** Arp styles: Gear Ostinato, Hammer & Anvil, Galloping Triplets, Power Octaves, Rising Siege, Falling Doom, Warpath, Tritone Stabs, Timpani Roll, Battle Ostinato and Score Ostinato. Motif styles: Leitmotif A/B (from Bardbarian's composer), Horn Call, Fanfare Call, Barked Chant, Dies Irae, Love Theme and Battle Cry. Accents land on the additive groups.
 - **Mixed metres** (12/8+10/8, 7/8+9/8, 4/4+3/4 …). The ruler shows both metres, and MIDI is written with alternating time signatures.
-- **Orchestral sections.** Each hand layers up to 3 of the 11 Bardbarian instruments, each with its own octave and level. A section is voiced by a hall preset and bent by Character knobs, including **Marcato** for the brass blat. There are 32 presets in Brass / Strings / Percussion / Choir / Woodwinds / Tutti, plus an intelligent random preset.
+- **Orchestral sections.** The instrument layers up to 3 of the 11 Bardbarian instruments, each with its own octave and level. A section is voiced by a hall preset and bent by Character knobs, including **Marcato** for the brass blat. There are 32 presets in Brass / Strings / Percussion / Choir / Woodwinds / Tutti, plus an intelligent random preset.
 - **Bardbarian song names** for each saga, e.g. *Forge March of the Iron Steppe*.
 - **Mixer presets** Battle Master (the default) and Thunder Hall. EQ presets match the orchestra's instrument types.
 - **New themes:** Bronze Age (the default bronze & blood look), Blood Moon, Iron Steppe, Serpent Temple and Ashen Pyre, plus Arpventcha's eight.
 
-![Left Hand tab](docs/img/tab3.png)
-
-![Blood Moon theme, FX tab](docs/img/theme-bloodmoon.png)
-
 ## Audio examples
 
-Each example shows both hands exactly as the plugin plays them. Every file was generated by the plugin's generator and rendered by its orchestral engine, with no samples and no editing.
+Each example is one song section, generated by the plugin and rendered by its orchestral engine, with no samples and no editing. Demos 1–3 share a seed: the same horn call as an Intro, a Verse and a Chorus. Demo 13 chains them in the Patterns tab.
 
-| # | Generated name | Demo | Right hand + left hand | Figure | Key & metre | BPM | Shows |
-|---|---|---|---|---|---|---|---|
-| 1 | **Forge of the Hammered Iron Steppe** | [Forge March: horn call over gear ostinato](docs/audio/01-G-Natural-Minor-128bpm-Forge-of-the-Hammered-Iron-Steppe.mp3) · [MIDI](docs/audio/01-G-Natural-Minor-128bpm-Forge-of-the-Hammered-Iron-Steppe.mid) | Thunder Horns + Thunder Low Strings | Motif / Horn Call | G Natural Minor, 12/8+10/8 | 128 | 12/8+10/8 mixed metre, Thunder Horns + Thunder Low Strings |
-| 2 | **Quarry Millstone** | [Wheel of Toil: hammer & anvil](docs/audio/02-A-Natural-Minor-96bpm-Quarry-Millstone.mp3) · [MIDI](docs/audio/02-A-Natural-Minor-96bpm-Quarry-Millstone.mid) | Grinding Wheel + Timpani & Gran Cassa | Arp / Hammer & Anvil | A Natural Minor, 4/4 | 96 | Grinding Wheel strings over timpani & gran cassa power octaves |
-| 3 | **The Venom Doom** | [Riders of Wrath: barked chant](docs/audio/03-D-Phrygian-100bpm-The-Venom-Doom.mp3) · [MIDI](docs/audio/03-D-Phrygian-100bpm-The-Venom-Doom.mid) | Chant of Doom + Doom Tuba | Motif / Barked Chant | D Phrygian, 4/4+3/4 | 100 | D Phrygian 4/4+3/4, Chant of Doom choir, tritone tuba stabs |
-| 4 | **Steel Fanfare of the Bronze Gate** | [Steel Fanfare: heroic call](docs/audio/04-G-Natural-Minor-112bpm-Steel-Fanfare-of-the-Bronze-Gate.mp3) · [MIDI](docs/audio/04-G-Natural-Minor-112bpm-Steel-Fanfare-of-the-Bronze-Gate.mid) | Heroic Fanfare + War Timpani | Motif / Fanfare Call | G Natural Minor, 4/4 | 112 | Heroic Fanfare brass over a war-timpani roll |
-| 5 | **Lonely Promise** | [Tender Oath: love theme](docs/audio/05-D-Dorian-62bpm-Lonely-Promise.mp3) · [MIDI](docs/audio/05-D-Dorian-62bpm-Lonely-Promise.mid) | Solo Oboe + Full Strings | Motif / Love Theme | D Dorian, 4/4 | 62 | The quiet contrast: solo oboe over open-fifth strings |
-| 6 | **Funeral Pyre: Funeral Barrow** | [Funeral Pyre: leitmotif chorale](docs/audio/06-C-Natural-Minor-54bpm-Funeral-Pyre-Funeral-Barrow.mp3) · [MIDI](docs/audio/06-C-Natural-Minor-54bpm-Funeral-Pyre-Funeral-Barrow.mid) | Funeral Choir + Pyre Chorale | Motif / Leitmotif A (Score) | C Natural Minor, 4/4 | 54 | Composer leitmotif A sung by the Funeral Choir, Pyre Chorale below |
-| 7 | **The Red Battle** | [Hyborian Battle: 7/8+9/8 onslaught](docs/audio/07-E-Natural-Minor-150bpm-The-Red-Battle.mp3) · [MIDI](docs/audio/07-E-Natural-Minor-150bpm-The-Red-Battle.mid) | Battle Strings + Battle Drums | Arp / Battle Ostinato | E Natural Minor, 7/8+9/8 | 150 | Battle Strings ostinato, Battle Drums on the left hand |
-| 8 | **Skirmish of the Thundering Red Plains** | [Galloping triplets, brass doubled](docs/audio/08-E-Natural-Minor-150bpm-Skirmish-of-the-Thundering-Red-Plains.mp3) · [MIDI](docs/audio/08-E-Natural-Minor-150bpm-Skirmish-of-the-Thundering-Red-Plains.mid) | Marcato War Brass + Doom Tuba | Arp / Galloping Triplets | E Natural Minor, 7/8+9/8 | 150 | Arp / Galloping Triplets on a 1/3 grid |
-| 9 | **Bone Altar Doom** | [Dies Irae for choir & trombones](docs/audio/09-D-Phrygian-100bpm-Bone-Altar-Doom.mp3) · [MIDI](docs/audio/09-D-Phrygian-100bpm-Bone-Altar-Doom.mid) | Choir & Trombones + War Timpani | Motif / Dies Irae | D Phrygian, 4/4+3/4 | 100 | Motif / Dies Irae (the public-domain chant), Choir & Trombones |
-| 10 | **Forge March: Tempered March** | [Chord mode: power-chord horn stabs](docs/audio/10-G-Natural-Minor-128bpm-Forge-March-Tempered-March.mp3) · [MIDI](docs/audio/10-G-Natural-Minor-128bpm-Forge-March-Tempered-March.mid) | Thunderous Tutti + Battle Drums | Arp / Power Octaves (chord: Power (5th)) | G Natural Minor, 12/8+10/8 | 128 | Play As Chord (Power 5th) + tight Down strum on the Tutti |
-| 11 | **Wheel of Toil of the Bone Mill** | [Score ostinato from the composer](docs/audio/11-A-Natural-Minor-96bpm-Wheel-of-Toil-of-the-Bone-Mill.mp3) · [MIDI](docs/audio/11-A-Natural-Minor-96bpm-Wheel-of-Toil-of-the-Bone-Mill.mid) | Battle Strings + Anvil Forge | Arp / Score Ostinato | A Natural Minor, 4/4 | 96 | Arp / Score Ostinato: the string part of a composed cue |
-| 12 | **Golden Triumph** | [Leitmotif B, steel & thunder](docs/audio/12-G-Natural-Minor-112bpm-Golden-Triumph.mp3) · [MIDI](docs/audio/12-G-Natural-Minor-112bpm-Golden-Triumph.mid) | Steel & Thunder + Low Strings Ostinato | Motif / Leitmotif B (Score) | G Natural Minor, 4/4 | 112 | Motif / Leitmotif B from the composer, Steel & Thunder tutti |
+| # | Generated name | Demo | Section | Instrument | Figure | Key & metre | BPM | Shows |
+|---|---|---|---|---|---|---|---|---|
+| 1 | **Forge of the Hammered Iron Steppe** | [Forge March: Intro](docs/audio/01-G-Natural-Minor-128bpm-Forge-of-the-Hammered-Iron-Steppe.mp3) · [MIDI](docs/audio/01-G-Natural-Minor-128bpm-Forge-of-the-Hammered-Iron-Steppe.mid) | Intro | Thunder Horns | Motif / Horn Call | G Natural Minor, 12/8+10/8 | 128 | Intro: sparse and soft over a low tonic pedal, growing |
+| 2 | **Forge of the Hammered Iron Steppe** | [Forge March: Verse](docs/audio/02-G-Natural-Minor-128bpm-Forge-of-the-Hammered-Iron-Steppe.mp3) · [MIDI](docs/audio/02-G-Natural-Minor-128bpm-Forge-of-the-Hammered-Iron-Steppe.mid) | Verse | Thunder Horns | Motif / Horn Call | G Natural Minor, 12/8+10/8 | 128 | Verse: the horn call as written (same seed as the Intro) |
+| 3 | **Forge of the Hammered Iron Steppe** | [Forge March: Chorus](docs/audio/03-G-Natural-Minor-128bpm-Forge-of-the-Hammered-Iron-Steppe.mp3) · [MIDI](docs/audio/03-G-Natural-Minor-128bpm-Forge-of-the-Hammered-Iron-Steppe.mid) | Chorus | Thunder Horns | Motif / Horn Call | G Natural Minor, 12/8+10/8 | 128 | Chorus: denser, louder, accents doubled an octave down |
+| 4 | **Quarry Millstone** | [Wheel of Toil: Pre-Chorus](docs/audio/04-A-Natural-Minor-96bpm-Quarry-Millstone.mp3) · [MIDI](docs/audio/04-A-Natural-Minor-96bpm-Quarry-Millstone.mid) | Pre-Chorus | Grinding Wheel | Arp / Hammer & Anvil | A Natural Minor, 4/4 | 96 | Pre-Chorus: crescendo and a rising pickup |
+| 5 | **The Venom Doom** | [Riders of Wrath: Bridge](docs/audio/05-D-Phrygian-100bpm-The-Venom-Doom.mp3) · [MIDI](docs/audio/05-D-Phrygian-100bpm-The-Venom-Doom.mid) | Bridge | Chant of Doom | Motif / Barked Chant | D Phrygian, 4/4+3/4 | 100 | Bridge: the chant over the relative-major side (i -> VI) |
+| 6 | **Steel Fanfare of the Bronze Gate** | [Steel Fanfare: Climax](docs/audio/06-G-Natural-Minor-112bpm-Steel-Fanfare-of-the-Bronze-Gate.mp3) · [MIDI](docs/audio/06-G-Natural-Minor-112bpm-Steel-Fanfare-of-the-Bronze-Gate.mid) | Climax | Heroic Fanfare | Motif / Fanfare Call | G Natural Minor, 4/4 | 112 | Climax: everything marcato, top line doubled up |
+| 7 | **Lonely Promise** | [Tender Oath: Breakdown](docs/audio/07-D-Dorian-62bpm-Lonely-Promise.mp3) · [MIDI](docs/audio/07-D-Dorian-62bpm-Lonely-Promise.mid) | Breakdown | Solo Oboe | Motif / Love Theme | D Dorian, 4/4 | 62 | Breakdown: stripped back, low and sustained |
+| 8 | **Funeral Pyre: Funeral Barrow** | [Funeral Pyre: Ending](docs/audio/08-C-Natural-Minor-54bpm-Funeral-Pyre-Funeral-Barrow.mp3) · [MIDI](docs/audio/08-C-Natural-Minor-54bpm-Funeral-Pyre-Funeral-Barrow.mid) | Ending | Funeral Choir | Motif / Leitmotif A (Score) | C Natural Minor, 4/4 | 54 | Ending: broadens into a final fortissimo tonic chord |
+| 9 | **The Red Battle** | [Hyborian Battle: Build-Up](docs/audio/09-E-Natural-Minor-150bpm-The-Red-Battle.mp3) · [MIDI](docs/audio/09-E-Natural-Minor-150bpm-The-Red-Battle.mid) | Build-Up | Battle Strings | Arp / Battle Ostinato | E Natural Minor, 7/8+9/8 | 150 | Build-Up: from almost nothing to a hammering roll |
+| 10 | **Skirmish of the Thundering Red Plains** | [Hyborian Battle: Chorus](docs/audio/10-E-Natural-Minor-150bpm-Skirmish-of-the-Thundering-Red-Plains.mp3) · [MIDI](docs/audio/10-E-Natural-Minor-150bpm-Skirmish-of-the-Thundering-Red-Plains.mid) | Chorus | Marcato War Brass | Arp / Galloping Triplets | E Natural Minor, 7/8+9/8 | 150 | Chorus + Galloping Triplets on Marcato War Brass |
+| 11 | **Forge March: Tempered March** | [Chord mode: power-chord stabs](docs/audio/11-G-Natural-Minor-128bpm-Forge-March-Tempered-March.mp3) · [MIDI](docs/audio/11-G-Natural-Minor-128bpm-Forge-March-Tempered-March.mid) | Chorus | Thunderous Tutti | Arp / Power Octaves (chord: Power (5th)) | G Natural Minor, 12/8+10/8 | 128 | Play As Chord (Power 5th) + tight Down strum |
+| 12 | **Bone Altar Doom** | [Dies Irae: Verse](docs/audio/12-D-Phrygian-100bpm-Bone-Altar-Doom.mp3) · [MIDI](docs/audio/12-D-Phrygian-100bpm-Bone-Altar-Doom.mid) | Verse | Choir & Trombones | Motif / Dies Irae | D Phrygian, 4/4+3/4 | 100 | Motif / Dies Irae (the public-domain chant) |
+| 13 | **Forge March Pattern Chain** | [Pattern chain: Intro, Verse, Chorus x2](docs/audio/13-G-Natural-Minor-128bpm-Forge-March-Pattern-Chain.mp3) · [MIDI](docs/audio/13-G-Natural-Minor-128bpm-Forge-March-Pattern-Chain.mid) | Intro → Verse → Chorus ×2 | Thunder Horns | Motif / Horn Call | G Natural Minor, 12/8+10/8 | 128 | Demos 1–3 chained in the Patterns tab and exported as one file |
 
 ## Building
 
@@ -57,13 +63,13 @@ On Linux, build with `-G Ninja` and the JUCE Linux dependencies (see the CI work
 ## Source layout
 
 ```
-Source/PluginProcessor.*        two hands, players, sagas, state, MIDI out
+Source/PluginProcessor.*        track, chain player, sagas, sections, state, MIDI out
 Source/PluginEditor.*           main window (generator, performance, toolbar, context row, tabs)
-Source/GUI/                     piano roll, Synth / FX / Mixer / Left Hand / Patterns / VST3 / Batch tabs, themes
-Source/Engine/Generator.*       sagas, arp & motif styles, left hand, rests, loop end
+Source/GUI/                     piano roll, Synth / FX / Mixer / Patterns / VST3 / Batch tabs, themes
+Source/Engine/Generator.*       sagas, song sections, arp & motif styles, rests, loop end
 Source/Engine/Composer.*        Bardbarian composer (leitmotifs and score parts for the generator)
 Source/Engine/OrchestraEngine.* hybrid orchestral synth (11 instruments, hall, limiter)
-Source/Engine/HybridSynth.*     one hand's orchestral section (3 layers + character knobs)
+Source/Engine/HybridSynth.*     the orchestral section (3 layers + character knobs)
 Source/Engine/SynthPresets.*    the 32 orchestra presets and random preset generator
 Source/Engine/NameGenerator.*   Bardbarian song names
 Source/Engine/FxChain.*, Mixer.* FX and mastering chain

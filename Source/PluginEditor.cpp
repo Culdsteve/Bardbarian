@@ -5,7 +5,6 @@
 #include "GUI/FxPanel.h"
 #include "GUI/PatternPanel.h"
 #include "GUI/InstrumentPanel.h"
-#include "GUI/LeftHandPanel.h"
 #include "GUI/BatchPanel.h"
 #include "Engine/NameGenerator.h"
 
@@ -63,17 +62,17 @@ public:
         nameLabel.setTooltip ("Generated name (double-click to rename). Used as the file name for MIDI, MP3 and preset export.");
         nameLabel.onTextChange = [this]
         {
-            auto c = proc.getClip (RightHand);
+            auto c = proc.getClip();
             c.name = nameLabel.getText().trim();
-            if (c.name.isNotEmpty()) proc.commitClip (c, true, RightHand);
+            if (c.name.isNotEmpty()) proc.commitClip (c, true);
         };
         addAndMakeVisible (nameLabel);
         renameBtn.setTooltip ("Roll a new name that matches the mood");
         renameBtn.onClick = [this]
         {
-            auto c = proc.getClip (RightHand);
+            auto c = proc.getClip();
             c.name = NameGenerator::generate (c, rng);
-            proc.commitClip (c, true, RightHand);
+            proc.commitClip (c, true);
         };
 
         undoBtn.onClick = [this] { proc.undo(); };
@@ -91,10 +90,10 @@ public:
         panicBtn.setTooltip ("MIDI panic: all notes off everywhere");
         panicBtn.onClick = [this] { proc.panic(); status ("Panic: all notes off"); };
 
-        exportMidiBtn.setTooltip ("Export what you hear as MIDI (chords, strum, octave; one track per hand).\n"
+        exportMidiBtn.setTooltip ("Export what you hear as MIDI (chords, strum, octave).\n"
                                   "Named \"Key Scale BPM - Name\"; export key / octave are set in the Batch tab.");
-        exportMp3Btn.setTooltip ("Render and export MP3 (both hands, FX and Mixer)");
-        exportWavBtn.setTooltip ("Render and export WAV (both hands, FX and Mixer)");
+        exportMp3Btn.setTooltip ("Render and export MP3 (instrument, FX and Mixer)");
+        exportWavBtn.setTooltip ("Render and export WAV (instrument, FX and Mixer)");
         exportMidiBtn.onClick = [this] { exportMidi(); };
         exportMp3Btn.onClick = [this] { exportAudio ("mp3"); };
         exportWavBtn.onClick = [this] { exportAudio ("wav"); };
@@ -103,14 +102,25 @@ public:
 
         // ---------------- generator row
         sagaBox.addItemList (Generator::sagaNames(), 1);
-        sagaBox.setTooltip ("Music style: sets key, scale, metre, tempo, chords, the figures and the orchestral\n"
-                            "presets of both hands, then forges a new arp / motif (locks are respected)");
+        sagaBox.setTooltip ("Music style: sets key, scale, metre, tempo, chords, the figure and the orchestral\n"
+                            "preset, then forges a new arp / motif (locks are respected)");
         sagaBox.onChange = [this]
         {
             if (syncing || sagaBox.getSelectedId() <= 0) return;
             proc.setSaga (sagaBox.getSelectedId() - 1);
             syncFromProcessor();
             status (sagaBox.getText() + ": " + Generator::sagaDescription (sagaBox.getSelectedId() - 1));
+        };
+        sectionBox.addItemList (Generator::sectionNames(), 1);
+        sectionBox.setTooltip ("Song section: the generated MIDI matches it.\n"
+                               "Intro starts sparse over a pedal, Chorus is denser and louder with octave doublings,\n"
+                               "Bridge moves the harmony to the relative major, Build-Up crescendos into a roll,\n"
+                               "Ending broadens into a final tonic chord ... (lock it to keep it when rolling the dice)");
+        sectionBox.onChange = [this]
+        {
+            if (syncing || sectionBox.getSelectedId() <= 0) return;
+            proc.setSection (sectionBox.getSelectedId() - 1);
+            status (Generator::sectionDescription (sectionBox.getSelectedId() - 1));
         };
         modeBox.addItem ("Arpeggio", 1);
         modeBox.addItem ("Motif", 2);
@@ -128,14 +138,14 @@ public:
             proc.generateNew (false);
         };
         newBtn.setTooltip ("Generate a brand-new arp/motif with the current settings");
-        newBtn.onClick = [this] { proc.generateNew (true); status ("Generated \"" + proc.getClip (RightHand).name + "\""); };
+        newBtn.onClick = [this] { proc.generateNew (true); status ("Generated \"" + proc.getClip().name + "\""); };
         variationBtn.setTooltip ("Random variation of the current clip");
         variationBtn.onClick = [this] { proc.makeVariation(); status ("Variation: \"" + proc.getClip().name + "\""); };
         dice.onClick = [this]
         {
             proc.rollDice();
             syncFromProcessor();
-            status ("The dice have spoken: \"" + proc.getClip (RightHand).name + "\"");
+            status ("The dice have spoken: \"" + proc.getClip().name + "\"");
         };
 
         juce::StringArray chordNames;
@@ -181,7 +191,7 @@ public:
         stopBtn.setTooltip ("Stop: pauses at the playhead. Press again to go back to the beginning.");
         playBtn.setTooltip ("Play from the playhead (click anywhere in the sequencer to move it) - Space");
         recBtn.setClickingTogglesState (true);
-        recBtn.setTooltip ("Record everything you hear on both hands: your keyboard, the arp/motif, chord-mode chords and strums");
+        recBtn.setTooltip ("Record everything you hear: your keyboard, the arp/motif, chord-mode chords and strums");
         recBtn.onClick = [this] { proc.setRecording (recBtn.getToggleState()); status (recBtn.getToggleState() ? "Recording..." : "Recording finished"); };
         soundBtn.attach (proc.apvts, IDs::sound);
         soundBtn.setTooltip ("Sound: instruments on/off (turn off to use MIDI out only)");
@@ -213,6 +223,8 @@ public:
             b->setClickingTogglesState (true);
         }
         toolSelect.setToggleState (true, juce::dontSendNotification);
+        selectAllBtn.setTooltip ("Select all notes");
+        selectNoneBtn.setTooltip ("Select none (cancel the selection)");
         toolSelect.setTooltip ("Select / move / resize (1). Drag empty space for a marquee. Double-click to add/remove.");
         toolDraw.setTooltip ("Draw notes with length (2)");
         toolPaint.setTooltip ("Paint single grid notes by dragging (3)");
@@ -226,21 +238,10 @@ public:
         deleteBtn.onClick = [this] { auto c = proc.getClip(); Transforms::deleteSelected (c); proc.commitClip (c); };
         dupBtn.onClick = [this] { auto c = proc.getClip(); Transforms::duplicateSelected (c); proc.commitClip (c); };
         clearAllBtn.getProperties().set ("danger", true);
-        clearAllBtn.setTooltip ("Clear: delete every note of the hand being edited (undoable)");
+        clearAllBtn.setTooltip ("Clear: delete every note in the sequencer (undoable)");
         deleteBtn.setTooltip ("Delete the selected notes");
         octUpBtn.onClick = [this] { applyMove ([] (Clip& c) { Transforms::transposeOctave (c, 1); }); };
         octDownBtn.onClick = [this] { applyMove ([] (Clip& c) { Transforms::transposeOctave (c, -1); }); };
-        handRightBtn.setRadioGroupId (99);
-        handLeftBtn.setRadioGroupId (99);
-        handRightBtn.setClickingTogglesState (true);
-        handLeftBtn.setClickingTogglesState (true);
-        handRightBtn.setTooltip ("Edit the right hand in the sequencer");
-        handLeftBtn.setTooltip ("Edit the left hand in the sequencer (the other hand is drawn faintly behind)");
-        handRightBtn.onClick = [this] { proc.setActiveHand (RightHand); roll.zoomToFit(); };
-        handLeftBtn.onClick = [this] { proc.setActiveHand (LeftHand); roll.zoomToFit(); };
-        keyIcon.plain = clockIcon.plain = true;
-        keyIcon.setInterceptsMouseClicks (false, false);
-        clockIcon.setInterceptsMouseClicks (false, false);
         clearAllBtn.onClick = [this] { proc.clearAll(); status ("Cleared all notes (Undo brings them back)"); };
         importBtn.setTooltip ("Import a MIDI file into the sequencer (or drag a .mid file onto the window)");
         importBtn.onClick = [this] { importMidiDialog(); };
@@ -276,23 +277,23 @@ public:
         bpmSlider.setSliderStyle (juce::Slider::IncDecButtons);
         bpmSlider.setRange (30, 240, 1);
         bpmSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 46, 24);
-        keyBox.onChange = [this] { if (! syncing) { auto c = proc.getClip (RightHand); Transforms::conformTo (c, keyBox.getSelectedId() - 1, c.scaleIndex); proc.commitClip (c, true, RightHand); } };
-        scaleBox.onChange = [this] { if (! syncing) { auto c = proc.getClip (RightHand); Transforms::conformTo (c, c.key, scaleBox.getSelectedId() - 1); proc.commitClip (c, true, RightHand); } };
+        keyBox.onChange = [this] { if (! syncing) { auto c = proc.getClip(); Transforms::conformTo (c, keyBox.getSelectedId() - 1, c.scaleIndex); proc.commitClip (c, true); } };
+        scaleBox.onChange = [this] { if (! syncing) { auto c = proc.getClip(); Transforms::conformTo (c, c.key, scaleBox.getSelectedId() - 1); proc.commitClip (c, true); } };
         sigBox.onChange = [this]
         {
             if (syncing) return;
-            auto c = proc.getClip (RightHand);
+            auto c = proc.getClip();
             c.sig = Theory::timeSigs()[(size_t) juce::jmax (0, sigBox.getSelectedId() - 1)];
-            proc.updateClipNoUndo (c, RightHand);
+            proc.updateClipNoUndo (c);
             proc.regenerateFromKnobs();
         };
-        bpmSlider.onValueChange = [this] { if (! syncing) { auto c = proc.getClip (RightHand); c.bpm = bpmSlider.getValue(); proc.commitClip (c, true, RightHand); } };
+        bpmSlider.onValueChange = [this] { if (! syncing) { auto c = proc.getClip(); c.bpm = bpmSlider.getValue(); proc.commitClip (c, true); } };
         progBox.onChange = [this]
         {
             if (syncing) return;
-            auto c = proc.getClip (RightHand);
+            auto c = proc.getClip();
             c.progression = Theory::parseProgression (progBox.getText());
-            proc.updateClipNoUndo (c, RightHand);
+            proc.updateClipNoUndo (c);
             proc.regenerateFromKnobs();
         };
         recQuantize.setClickingTogglesState (true);
@@ -305,12 +306,12 @@ public:
         roll.onHover = [this] (const juce::String& s) { noteInfo.setText (s.isEmpty() ? "Note: -" : "Note: " + s, juce::dontSendNotification); };
         roll.onChordLaneEdit = [this] (int bar, int degree)
         {
-            auto c = proc.getClip (RightHand);
+            auto c = proc.getClip();
             std::vector<int> prog;
             for (int b = 0; b < c.numBars(); ++b) prog.push_back (c.degreeAtBeat (b * c.beatsPerBar() + 0.001));
             if (bar < (int) prog.size()) prog[(size_t) bar] = degree;
             c.progression = prog;
-            proc.updateClipNoUndo (c, RightHand);
+            proc.updateClipNoUndo (c);
             proc.regenerateFromKnobs();
         };
 
@@ -330,6 +331,8 @@ public:
                                    "so delay, echo and reverb can ring out before the loop starts again");
         bindLock (sagaLock, "saga");
         sagaLock.setTooltip ("Lock the music style from the dice");
+        bindLock (sectionLock, "section");
+        sectionLock.setTooltip ("Lock the song section from the dice");
         bindLock (modeLock, "mode");
         bindLock (styleLock, "style");
         bindLock (chordLock, "chordType");
@@ -347,14 +350,12 @@ public:
         auto* patternPanel = new PatternPanel (proc);
         auto* instPanel = new InstrumentPanel (proc);
         auto* mixerPanel = new MixerPanel (proc);
-        auto* leftPanel = new LeftHandPanel (proc);
         auto* batchPanel = new BatchPanel (proc);
         synthPanel->onStatus = fxPanel->onStatus = patternPanel->onStatus = instPanel->onStatus = mixerPanel->onStatus
-            = leftPanel->onStatus = batchPanel->onStatus = [this] (const juce::String& s) { status (s); };
+            = batchPanel->onStatus = [this] (const juce::String& s) { status (s); };
         tabs.addTab ("Synth", juce::Colours::transparentBlack, synthPanel, true);
         tabs.addTab ("FX", juce::Colours::transparentBlack, fxPanel, true);
         tabs.addTab ("Mixer", juce::Colours::transparentBlack, mixerPanel, true);
-        tabs.addTab ("Left Hand", juce::Colours::transparentBlack, leftPanel, true);
         tabs.addTab ("Patterns", juce::Colours::transparentBlack, patternPanel, true);
         tabs.addTab ("Instrument (VST3)", juce::Colours::transparentBlack, instPanel, true);
         tabs.addTab ("Batch", juce::Colours::transparentBlack, batchPanel, true);
@@ -369,13 +370,12 @@ public:
         for (auto* c : std::initializer_list<juce::Component*> {
                  &renameBtn, &undoBtn, &redoBtn, &presetsBtn, &themeBox, &zoomBox, &maxBtn, &panicBtn,
                  &exportMidiBtn, &dragZone, &exportMp3Btn, &exportWavBtn,
-                 &sagaBox, &sagaLock, &modeBox, &modeLock, &styleBox, &styleLock, &density, &range, &speed, &length, &rest, &loopEnd, &dice, &newBtn, &variationBtn,
+                 &sagaBox, &sagaLock, &sectionBox, &sectionLock, &modeBox, &modeLock, &styleBox, &styleLock, &density, &range, &speed, &length, &rest, &loopEnd, &dice, &newBtn, &variationBtn,
                  &chordBtn, &chordTypeBox, &chordLock, &loopBtn, &singleBtn, &hostSyncBtn, &instLock, &meter,
                  &restartBtn, &strumTypeBox, &strumKnob, &strumVaryKnob, &octaveKnob, &clearAllBtn, &importBtn, &recLoopBtn, &overdubBtn,
                  &playBtn, &stopBtn, &recBtn, &soundBtn, &fxBtn, &quantizeBtn, &humanizeBtn, &lengthsBtn, &slideBtn, &scatterBtn,
                  &leftBtn, &rightBtn, &upBtn, &downBtn, &toolSelect, &toolDraw, &toolPaint, &toolErase,
                  &selectAllBtn, &selectNoneBtn, &deleteBtn, &dupBtn, &snapBox, &fitBtn, &octUpBtn, &octDownBtn,
-                 &handRightBtn, &handLeftBtn, &keyIcon, &clockIcon,
                  &noteInfo, &keyBox, &keyLock, &scaleBox, &scaleLock, &sigBox, &sigLock, &bpmSlider, &bpmLock, &progBox, &progLock,
                  &recQuantize, &roll, &tabs, &statusLabel, &keyboard })
             addAndMakeVisible (c);
@@ -452,16 +452,19 @@ public:
         genArea = row;
         {
             auto a = genArea.reduced (10, 6).withTrimmedTop (14);
-            auto combos = a.removeFromLeft (190);
-            const int ch = combos.getHeight() / 3;
+            auto combos = a.removeFromLeft (190).withTrimmedTop (-4);
+            const int ch = combos.getHeight() / 4;
             auto c0 = combos.removeFromTop (ch);
             auto c1 = combos.removeFromTop (ch);
-            sagaLock.setBounds (c0.removeFromRight (22).reduced (0, 6));
-            sagaBox.setBounds (c0.reduced (2, 3));
-            modeLock.setBounds (c1.removeFromRight (22).reduced (0, 6));
-            modeBox.setBounds (c1.reduced (2, 3));
-            styleLock.setBounds (combos.removeFromRight (22).reduced (0, 6));
-            styleBox.setBounds (combos.reduced (2, 3));
+            auto c2 = combos.removeFromTop (ch);
+            sagaLock.setBounds (c0.removeFromRight (22).reduced (0, 4));
+            sagaBox.setBounds (c0.reduced (2, 1));
+            sectionLock.setBounds (c1.removeFromRight (22).reduced (0, 4));
+            sectionBox.setBounds (c1.reduced (2, 1));
+            modeLock.setBounds (c2.removeFromRight (22).reduced (0, 4));
+            modeBox.setBounds (c2.reduced (2, 1));
+            styleLock.setBounds (combos.removeFromRight (22).reduced (0, 4));
+            styleBox.setBounds (combos.reduced (2, 1));
             a.removeFromLeft (8);
             for (auto* k : { &density, &range, &rest, &speed, &length, &loopEnd })
                 k->setBounds (a.removeFromLeft (76).reduced (2, 0));
@@ -504,15 +507,14 @@ public:
             auto a = toolArea.reduced (6, 6);
             auto put = [&a] (juce::Component& c, int w) { c.setBounds (a.removeFromLeft (w).reduced (2, 0)); };
             auto gap = [&a] (int w) { a.removeFromLeft (w); };
-            handLeftBtn.setBounds (a.removeFromRight (62).reduced (2, 0));
-            handRightBtn.setBounds (a.removeFromRight (66).reduced (2, 0));
             put (playBtn, 42); put (stopBtn, 42); put (recBtn, 42); gap (6);
             put (soundBtn, 42); put (fxBtn, 42); gap (10);
             put (quantizeBtn, 74); put (humanizeBtn, 80); put (lengthsBtn, 66); put (slideBtn, 52); put (scatterBtn, 64); gap (6);
             put (leftBtn, 32); put (rightBtn, 32); put (upBtn, 32); put (downBtn, 32); gap (4);
             put (octUpBtn, 34); put (octDownBtn, 34); gap (10);
-            put (toolSelect, 58); put (toolDraw, 38); put (toolPaint, 38); put (toolErase, 38); gap (6);
-            put (selectAllBtn, 76); put (selectNoneBtn, 56); put (deleteBtn, 38); put (dupBtn, 76); put (clearAllBtn, 58); gap (6);
+            put (toolDraw, 38); put (toolPaint, 38); put (toolErase, 38); gap (6);
+            put (toolSelect, 38); put (selectAllBtn, 38); put (selectNoneBtn, 38); gap (6);
+            put (deleteBtn, 38); put (dupBtn, 76); put (clearAllBtn, 58); gap (6);
             put (snapBox, 74); put (fitBtn, 42);
         }
         r.removeFromTop (4);
@@ -522,9 +524,10 @@ public:
             auto a = r.removeFromTop (30);
             noteInfo.setBounds (a.removeFromLeft (120));
             auto put = [&a] (juce::Component& c, int w) { c.setBounds (a.removeFromLeft (w).reduced (2, 2)); };
-            put (keyIcon, 26); put (keyBox, 62); put (keyLock, 22);
+            put (keyBox, 62); put (keyLock, 22);
             put (scaleBox, 170); put (scaleLock, 22);
-            put (clockIcon, 26); put (sigBox, 120); put (sigLock, 22);
+            a.removeFromLeft (8);
+            put (sigBox, 120); put (sigLock, 22);
             put (bpmSlider, 118); put (bpmLock, 22);
             put (progBox, 170); put (progLock, 22);
             a.removeFromLeft (6);
@@ -553,10 +556,12 @@ public:
     void syncFromProcessor()
     {
         syncing = true;
-        const auto& c = proc.getClip (RightHand);   // musical context lives on the right hand
+        const auto& c = proc.getClip();
         nameLabel.setText (c.name, juce::dontSendNotification);
         sagaBox.setSelectedId (c.saga + 1, juce::dontSendNotification);
         sagaLock.setToggleState (proc.isLocked ("saga"), juce::dontSendNotification);
+        sectionBox.setSelectedId (proc.getSection() + 1, juce::dontSendNotification);
+        sectionLock.setToggleState (proc.isLocked ("section"), juce::dontSendNotification);
         modeBox.setSelectedId (proc.getGenMode() == GenMode::Motif ? 2 : 1, juce::dontSendNotification);
         refreshStyles();
         keyBox.setSelectedId (c.key + 1, juce::dontSendNotification);
@@ -588,8 +593,6 @@ public:
         speed.lock.setToggleState (proc.isLocked ("speed"), juce::dontSendNotification);
         length.lock.setToggleState (proc.isLocked ("length"), juce::dontSendNotification);
         rest.lock.setToggleState (proc.isLocked ("rest"), juce::dontSendNotification);
-        handRightBtn.setToggleState (proc.getActiveHand() == RightHand, juce::dontSendNotification);
-        handLeftBtn.setToggleState (proc.getActiveHand() == LeftHand, juce::dontSendNotification);
         modeLock.setToggleState (proc.isLocked ("mode"), juce::dontSendNotification);
         styleLock.setToggleState (proc.isLocked ("style"), juce::dontSendNotification);
         chordLock.setToggleState (proc.isLocked ("chordType"), juce::dontSendNotification);
@@ -601,9 +604,8 @@ public:
         instLock.setToggleState (proc.isLocked ("instrument"), juce::dontSendNotification);
         syncing = false;
 
-        const bool lengthChanged = std::abs (c.lengthBeats - lastLength) > 1.0e-6 || proc.getActiveHand() != lastHand;
+        const bool lengthChanged = std::abs (c.lengthBeats - lastLength) > 1.0e-6;
         lastLength = c.lengthBeats;
-        lastHand = proc.getActiveHand();
         roll.refreshFromProcessor();
         if (lengthChanged) roll.zoomToFit();
         repaint (instLabelArea);
@@ -631,13 +633,11 @@ public:
         g.drawText ("INSTRUMENT", a.removeFromTop (16).translated (0, -22).withTrimmedLeft (28), juce::Justification::centredLeft);
         g.setColour (t.text);
         g.setFont (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)));
-        const auto* h = proc.getHostedPlugin (RightHand);
-        g.drawFittedText ("R: " + (h != nullptr ? "VST3 " + h->getName() : proc.currentPresetName), a.removeFromTop (36), juce::Justification::topLeft, 2);
+        const auto* h = proc.getHostedPlugin();
+        g.drawFittedText (h != nullptr ? "VST3 " + h->getName() : proc.currentPresetName, a.removeFromTop (36), juce::Justification::topLeft, 2);
         g.setColour (t.accent2);
         g.setFont (juce::Font (juce::FontOptions (12.0f)));
-        const auto* lh = proc.getHostedPlugin (LeftHand);
-        g.drawFittedText (proc.isLeftHandOn() ? "L: " + (lh != nullptr ? "VST3 " + lh->getName() : proc.leftPresetName) : juce::String ("L: off"),
-                          a.removeFromTop (32), juce::Justification::topLeft, 2);
+        g.drawFittedText (Generator::sectionNames()[proc.getSection()] + " section", a.removeFromTop (32), juce::Justification::topLeft, 2);
     }
 
 private:
@@ -646,7 +646,6 @@ private:
     juce::Random rng;
     bool syncing = false;
     double lastLength = -1;
-    int lastHand = 0;
     juce::Rectangle<int> logoArea, genArea, chordArea, toolArea, instLabelArea;
 
     juce::Label nameLabel;
@@ -657,8 +656,8 @@ private:
     juce::TextButton exportMidiBtn { "MIDI" }, exportMp3Btn { "MP3" }, exportWavBtn { "WAV" };
     MidiDragZone dragZone;
 
-    juce::ComboBox sagaBox, modeBox, styleBox, chordTypeBox;
-    LockButton sagaLock, modeLock, styleLock, chordLock, instLock;
+    juce::ComboBox sagaBox, sectionBox, modeBox, styleBox, chordTypeBox;
+    LockButton sagaLock, sectionLock, modeLock, styleLock, chordLock, instLock;
     LabeledKnob density, range, speed, length, rest, loopEnd, strumKnob, strumVaryKnob, octaveKnob;
     ParamToggle restartBtn;
     juce::ComboBox strumTypeBox;
@@ -675,14 +674,13 @@ private:
                soundBtn { IconButton::Speaker, "Sound" };
     IconButton octUpBtn { IconButton::FatUp, "Transpose octave up (selected notes, or all)" },
                octDownBtn { IconButton::FatDown, "Transpose octave down (selected notes, or all)" };
-    IconButton keyIcon { IconButton::Keyboard, "Key" }, clockIcon { IconButton::Clock, "Time signature" };
-    juce::TextButton handRightBtn { "RIGHT" }, handLeftBtn { "LEFT" };
     juce::TextButton quantizeBtn { "Quantize" }, humanizeBtn { "Humanize" }, lengthsBtn { "Lengths" }, slideBtn { "Slide" }, scatterBtn { "Scatter" };
     ArrowButton leftBtn { ArrowButton::Left, "Move notes left one grid step" }, rightBtn { ArrowButton::Right, "Move notes right one grid step" },
                 upBtn { ArrowButton::Up, "Move notes up one scale step" }, downBtn { ArrowButton::Down, "Move notes down one scale step" };
-    juce::TextButton toolSelect { "Select" };
+    IconButton toolSelect { IconButton::Pointer, "Select" };
     IconButton toolDraw { IconButton::Pencil, "Draw" }, toolPaint { IconButton::Brush, "Paint" }, toolErase { IconButton::Eraser, "Erase" };
-    juce::TextButton selectAllBtn { "Select All" }, selectNoneBtn { "None" }, dupBtn { "Duplicate" }, fitBtn { "Fit" };
+    IconButton selectAllBtn { IconButton::SelectAll, "Select All" }, selectNoneBtn { IconButton::Cancel, "Select None" };
+    juce::TextButton dupBtn { "Duplicate" }, fitBtn { "Fit" };
     IconButton deleteBtn { IconButton::Trash, "Delete" };
     juce::ComboBox snapBox;
     std::array<double, 7> snapValues {};
@@ -799,7 +797,7 @@ private:
     void showPresetsMenu()
     {
         juce::PopupMenu m;
-        m.addItem (1, "Save preset as \"" + proc.getClip (RightHand).name + "\"");
+        m.addItem (1, "Save preset as \"" + proc.getClip().name + "\"");
         m.addItem (2, "Save preset as...");
         m.addItem (3, "Load preset file...");
         m.addItem (4, "Open preset folder");
@@ -813,13 +811,13 @@ private:
         {
             if (r == 1)
             {
-                auto f = BardbarianProcessor::presetDir().getChildFile (ClipIO::safeFileName (proc.getClip (RightHand).name) + ".arpv");
+                auto f = BardbarianProcessor::presetDir().getChildFile (ClipIO::safeFileName (proc.getClip().name) + ".arpv");
                 status (proc.savePreset (f) ? "Saved preset " + f.getFileName() : "Preset save failed");
             }
             else if (r == 2)
             {
                 chooser = std::make_unique<juce::FileChooser> ("Save preset",
-                    BardbarianProcessor::presetDir().getChildFile (ClipIO::safeFileName (proc.getClip (RightHand).name) + ".arpv"), "*.arpv");
+                    BardbarianProcessor::presetDir().getChildFile (ClipIO::safeFileName (proc.getClip().name) + ".arpv"), "*.arpv");
                 chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                     [this] (const juce::FileChooser& fc)
                     {

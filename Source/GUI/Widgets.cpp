@@ -262,28 +262,25 @@ void IconButton::drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> 
             g.drawRoundedRectangle (juce::Rectangle<float> (P (0.12f, 0.12f), P (0.88f, 0.88f)), s * 0.06f, s * 0.1f);
             g.fillRect (juce::Rectangle<float> (P (0.12f, 0.12f), P (0.88f, 0.28f)));
             break;
-        case Keyboard:
+        case SelectAll:
         {
-            auto body = juce::Rectangle<float> (P (0.04f, 0.18f), P (0.96f, 0.84f));
-            g.drawRoundedRectangle (body, s * 0.04f, s * 0.07f);
-            for (int k = 1; k < 5; ++k)
-            {
-                const float u = 0.04f + 0.92f * (float) k / 5.0f;
-                g.drawLine (x + u * s, y + 0.2f * s, x + u * s, y + 0.82f * s, s * 0.05f);
-            }
-            for (int k : { 1, 2, 4 })
-            {
-                const float u = 0.04f + 0.92f * (float) k / 5.0f;
-                g.fillRect (juce::Rectangle<float> (P (u - 0.06f, 0.18f), P (u + 0.06f, 0.56f)));
-            }
+            // dotted selection square (marquee)
+            juce::Path sq;
+            sq.addRectangle (juce::Rectangle<float> (P (0.1f, 0.1f), P (0.9f, 0.9f)));
+            juce::Path dashed;
+            const float dashes[] = { s * 0.1f, s * 0.075f };
+            juce::PathStrokeType (s * 0.09f).createDashedStroke (dashed, sq, dashes, 2);
+            g.fillPath (dashed);
+            g.fillRoundedRectangle (juce::Rectangle<float> (P (0.33f, 0.33f), P (0.67f, 0.67f)), s * 0.04f);
             break;
         }
-        case Clock:
+        case Cancel:
         {
-            g.drawEllipse (juce::Rectangle<float> (P (0.08f, 0.08f), P (0.92f, 0.92f)), s * 0.08f);
-            juce::Path h;
-            h.startNewSubPath (P (0.5f, 0.22f)); h.lineTo (P (0.5f, 0.5f)); h.lineTo (P (0.7f, 0.62f));
-            stroke (h, 0.08f);
+            // circle with a diagonal bar
+            g.drawEllipse (juce::Rectangle<float> (P (0.1f, 0.1f), P (0.9f, 0.9f)), s * 0.1f);
+            juce::Path bar;
+            bar.startNewSubPath (P (0.24f, 0.24f)); bar.lineTo (P (0.76f, 0.76f));
+            stroke (bar, 0.1f);
             break;
         }
         case FatUp:

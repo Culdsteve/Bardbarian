@@ -15,7 +15,7 @@ struct ClosableWindow : juce::DocumentWindow
 InstrumentTemplateBox::InstrumentTemplateBox (BardbarianProcessor& p) : proc (p)
 {
     setTextWhenNothingSelected ("Instrument templates...");
-    setTooltip ("Instrument templates store both hands: built-in synth presets, or the loaded VST3 instruments\n"
+    setTooltip ("Instrument templates store the instrument: a built-in orchestra preset, or the loaded VST3 instrument\n"
                 "together with their current patch / preset state. Load one to set everything up in one click.");
     onChange = [this] { picked(); };
     refresh();
@@ -39,7 +39,7 @@ void InstrumentTemplateBox::picked()
     if (id == 1)
     {
         juce::String def = proc.currentPresetName;
-        if (auto* h = proc.getHostedPlugin (0)) def = h->getName();
+        if (auto* h = proc.getHostedPlugin()) def = h->getName();
         auto* w = new juce::AlertWindow ("Save Instrument Template", "Template name:", juce::MessageBoxIconType::NoIcon);
         w->addTextEditor ("name", def);
         w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
@@ -52,7 +52,7 @@ void InstrumentTemplateBox::picked()
             if (name.isNotEmpty() && safe->proc.saveInstrumentTemplate (name))
             {
                 safe->refresh();
-                if (safe->onStatus) safe->onStatus ("Instrument template \"" + name + "\" saved (both hands, VST3 state included)");
+                if (safe->onStatus) safe->onStatus ("Instrument template \"" + name + "\" saved (VST3 state included)");
             }
         }), true);
     }
@@ -66,23 +66,12 @@ void InstrumentTemplateBox::picked()
     }
 }
 
-InstrumentPanel::InstrumentPanel (BardbarianProcessor& p, int h, bool c) : proc (p), hand (h), compact (c)
+InstrumentPanel::InstrumentPanel (BardbarianProcessor& p) : proc (p)
 {
-    if (! compact)
-    {
-        templates = std::make_unique<InstrumentTemplateBox> (proc);
-        templates->onStatus = [this] (const juce::String& s) { if (onStatus) onStatus (s); };
-        addAndMakeVisible (*templates);
-        addAndMakeVisible (templateLabel);
-    }
-    else
-    {
-        scanBtn.setButtonText ("Scan VST3...");
-        browseBtn.setButtonText ("Load .vst3...");
-        editorBtn.setButtonText ("Plugin Editor");
-        unloadBtn.setButtonText ("Built-in Synth");
-        status.setFont (juce::Font (juce::FontOptions (13.0f)));
-    }
+    templates = std::make_unique<InstrumentTemplateBox> (proc);
+    templates->onStatus = [this] (const juce::String& s) { if (onStatus) onStatus (s); };
+    addAndMakeVisible (*templates);
+    addAndMakeVisible (templateLabel);
     for (auto* c : { (juce::Component*) &pluginBox, (juce::Component*) &scanBtn, (juce::Component*) &browseBtn,
                      (juce::Component*) &loadBtn, (juce::Component*) &editorBtn, (juce::Component*) &unloadBtn, (juce::Component*) &status })
         addAndMakeVisible (*c);
@@ -134,7 +123,7 @@ InstrumentPanel::InstrumentPanel (BardbarianProcessor& p, int h, bool c) : proc 
     unloadBtn.onClick = [this]
     {
         pluginWindow.reset();
-        proc.unloadHostedPlugin (hand);
+        proc.unloadHostedPlugin();
         if (onStatus) onStatus ("Using the built-in hybrid synth");
     };
 
@@ -166,27 +155,23 @@ void InstrumentPanel::refreshList()
 void InstrumentPanel::changeListenerCallback (juce::ChangeBroadcaster* src)
 {
     if (src == &proc.knownPlugins) { proc.saveKnownPlugins(); refreshList(); }
-    const juce::String who = hand == 0 ? "Right hand" : "Left hand";
-    if (auto* h = proc.getHostedPlugin (hand))
-        status.setText (who + " instrument: VST3  \"" + h->getName() + "\""
-                        + (compact ? juce::String() : "\nThe generated MIDI drives this plugin; FX chain and Mixer still apply."),
+    if (auto* h = proc.getHostedPlugin())
+        status.setText ("Instrument: VST3  \"" + h->getName() + "\"\nThe generated MIDI drives this plugin; FX chain and Mixer still apply.",
                         juce::dontSendNotification);
     else
-        status.setText (who + " instrument: built-in Hybrid Synth"
-                        + (compact ? juce::String (" (preset \"" + proc.leftPresetName + "\")")
-                                   : juce::String (" (subtractive + FM + physical model + choir).\n"
-                                                   "Load a VST3 instrument to play this hand with it instead.")),
+        status.setText ("Instrument: built-in Bardbarian orchestra (preset \"" + proc.currentPresetName + "\").\n"
+                        "Load a VST3 instrument to play the sequencer with it instead.",
                         juce::dontSendNotification);
     if (templates != nullptr && src == nullptr) templates->refresh();
-    editorBtn.setEnabled (proc.getHostedPlugin (hand) != nullptr);
-    unloadBtn.setEnabled (proc.getHostedPlugin (hand) != nullptr);
+    editorBtn.setEnabled (proc.getHostedPlugin() != nullptr);
+    unloadBtn.setEnabled (proc.getHostedPlugin() != nullptr);
 }
 
 void InstrumentPanel::load (const juce::PluginDescription& d)
 {
     pluginWindow.reset();
     juce::String err;
-    if (proc.loadHostedPlugin (d, err, hand))
+    if (proc.loadHostedPlugin (d, err))
     {
         if (onStatus) onStatus ("Loaded VST3 instrument \"" + d.name + "\"");
         openEditor();
@@ -196,7 +181,7 @@ void InstrumentPanel::load (const juce::PluginDescription& d)
 
 void InstrumentPanel::openEditor()
 {
-    auto* h = proc.getHostedPlugin (hand);
+    auto* h = proc.getHostedPlugin();
     if (h == nullptr) return;
     if (pluginWindow != nullptr) { pluginWindow->setVisible (true); pluginWindow->toFront (true); return; }
     juce::AudioProcessorEditor* content = h->hasEditor() ? h->createEditorIfNeeded() : nullptr;
@@ -212,26 +197,11 @@ void InstrumentPanel::openEditor()
 void InstrumentPanel::paint (juce::Graphics& g)
 {
     const auto* lf = dynamic_cast<FantasyLookAndFeel*> (&getLookAndFeel());
-    if (! compact) drawSection (g, area, "Right hand instrument", lf ? lf->theme() : Themes::all().front());
+    drawSection (g, area, "Instrument", lf ? lf->theme() : Themes::all().front());
 }
 
 void InstrumentPanel::resized()
 {
-    if (compact)
-    {
-        auto r = getLocalBounds();
-        auto row1 = r.removeFromTop (30);
-        pluginBox.setBounds (row1.removeFromLeft (row1.getWidth() - 120).reduced (2));
-        loadBtn.setBounds (row1.reduced (2));
-        auto row2 = r.removeFromTop (30);
-        const int w = row2.getWidth() / 4;
-        scanBtn.setBounds (row2.removeFromLeft (w).reduced (2));
-        browseBtn.setBounds (row2.removeFromLeft (w).reduced (2));
-        editorBtn.setBounds (row2.removeFromLeft (w).reduced (2));
-        unloadBtn.setBounds (row2.reduced (2));
-        status.setBounds (r.reduced (2, 2));
-        return;
-    }
     area = getLocalBounds().reduced (6);
     auto r = area.reduced (12).withTrimmedTop (18);
     auto row1 = r.removeFromTop (32);

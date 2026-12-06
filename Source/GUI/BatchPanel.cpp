@@ -16,13 +16,13 @@ const FileType types[] = {
 };
 }
 
-/** Background job: each file is a fresh random generation for both hands, baked and rendered. */
+/** Background job: each file is a fresh random generation, baked and rendered. */
 class BatchPanel::Job : public juce::ThreadWithProgressWindow
 {
 public:
     Job (BatchPanel& o, int n, FileType t, bool d, juce::File f)
         : juce::ThreadWithProgressWindow ("Bardbarian batch", true, true), owner (o), count (n), type (t), dice (d), folder (std::move (f)),
-          context (o.proc.getClip (RightHand))
+          context (o.proc.getClip())
     {
         setStatusMessage ("Preparing...");
     }
@@ -35,7 +35,7 @@ public:
         {
             setProgress ((double) i / (double) count);
             setStatusMessage ("File " + juce::String (i + 1) + " of " + juce::String (count) + (last.isNotEmpty() ? "   (last: " + last + ")" : juce::String()));
-            auto item = owner.proc.makeRandomPair (context, rng, dice);
+            auto item = owner.proc.makeRandomClip (context, rng, dice);
             const auto name = owner.proc.exportItem (item, folder, type.midi, type.mp3, type.wav);
             if (name.isNotEmpty()) { ++written; last = name; }
         }
@@ -71,11 +71,11 @@ BatchPanel::BatchPanel (BardbarianProcessor& p) : proc (p)
     countBox.setTooltip ("How many files to generate");
     for (int i = 0; i < (int) std::size (types); ++i) typeBox.addItem (types[i].name, i + 1);
     typeBox.setSelectedId (4, juce::dontSendNotification);
-    typeBox.setTooltip ("File type(s) written for every generated piece. MIDI has one track per hand.");
+    typeBox.setTooltip ("File type(s) written for every generated piece. MIDI is what you hear (chords, strum, octave).");
     diceBtn.setClickingTogglesState (true);
     diceBtn.setToggleState (true, juce::dontSendNotification);
     diceBtn.setTooltip ("ON: every file also rolls the dice (key, scale, tempo, style, density... unless locked).\n"
-                        "OFF: every file keeps the current key / scale / tempo / style and only gets new notes.");
+                        "OFF: every file keeps the current key / scale / tempo / section / style and only gets new notes.");
 
     keyBox.addItem ("Original key", 1);
     auto names = Theory::keyNames();
@@ -105,9 +105,9 @@ BatchPanel::BatchPanel (BardbarianProcessor& p) : proc (p)
     folderLabel.setColour (juce::Label::outlineColourId, juce::Colours::white.withAlpha (0.15f));
     info.setFont (juce::Font (juce::FontOptions (13.0f)));
     info.setJustificationType (juce::Justification::topLeft);
-    info.setText ("Each file is a brand-new random piece made with each hand's settings (mode, style, density, range, rest,\n"
-                  "loop end, chord mode, strum, octave), rendered with each hand's instrument, the FX and the Mixer.\n"
-                  "File names start with key, scale and tempo:  \"D Lydian 90bpm - Moonlit Elderglade Lullaby\".",
+    info.setText ("Each file is a brand-new random piece made with the generator settings (section, mode, style, density, range,\n"
+                  "rest, loop end, chord mode, strum, octave), rendered with the instrument, the FX and the Mixer.\n"
+                  "File names start with key, scale and tempo:  \"G Natural Minor 128bpm - Forge March of the Iron Steppe\".",
                   juce::dontSendNotification);
     for (auto* l : { &countLabel, &typeLabel, &keyLabel, &octLabel })
         l->setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));

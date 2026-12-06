@@ -52,7 +52,7 @@ bool Clip::anySelected() const
 bool Clip::sameContent (const Clip& o) const
 {
     return name == o.name && notes == o.notes && key == o.key && scaleIndex == o.scaleIndex
-           && sig == o.sig && saga == o.saga && bpm == o.bpm
+           && sig == o.sig && saga == o.saga && section == o.section && bpm == o.bpm
            && progression == o.progression && lengthBeats == o.lengthBeats && grid == o.grid;
 }
 
@@ -66,6 +66,7 @@ juce::ValueTree Clip::toValueTree() const
     v.setProperty ("sigDen", sig.den, nullptr);
     v.setProperty ("sigNum2", sig.num2, nullptr);
     v.setProperty ("saga", saga, nullptr);
+    v.setProperty ("section", section, nullptr);
     v.setProperty ("bpm", bpm, nullptr);
     v.setProperty ("length", lengthBeats, nullptr);
     v.setProperty ("grid", grid, nullptr);
@@ -99,6 +100,7 @@ Clip Clip::fromValueTree (const juce::ValueTree& v)
     c.sig.den = v.getProperty ("sigDen", 4);
     c.sig.num2 = v.getProperty ("sigNum2", 0);
     c.saga = juce::jlimit (0, 6, (int) v.getProperty ("saga", 0));
+    c.section = juce::jlimit (0, 8, (int) v.getProperty ("section", 1));
     c.bpm = v.getProperty ("bpm", c.bpm);
     c.lengthBeats = v.getProperty ("length", c.lengthBeats);
     c.grid = v.getProperty ("grid", c.grid);

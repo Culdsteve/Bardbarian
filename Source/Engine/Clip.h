@@ -41,6 +41,7 @@ struct Clip
     GenMode mode = GenMode::Arp;
     int style = 0;
     int saga = 0;             // Bardbarian music style (Forge March, Wheel of Toil, ...)
+    int section = 1;          // song section the notes were shaped for (Intro, Verse, Chorus ...)
 
     const ScaleDef& scale() const;
     int rootMidi() const { return (rootOctave + 1) * 12 + key; }

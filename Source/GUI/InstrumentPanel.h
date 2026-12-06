@@ -4,7 +4,7 @@
 
 namespace arp
 {
-/** Save / load instrument templates: both hands' built-in synth presets and VST3 instruments + patches. */
+/** Save / load instrument templates: the built-in orchestra preset or the VST3 instrument + patch. */
 class InstrumentTemplateBox : public juce::ComboBox
 {
 public:
@@ -16,11 +16,11 @@ private:
     void picked();
 };
 
-/** Choose between the built-in hybrid synth and a hosted VST3 instrument for one hand. */
+/** Choose between the built-in hybrid synth and a hosted VST3 instrument for the sequencer. */
 class InstrumentPanel : public juce::Component, private juce::ChangeListener
 {
 public:
-    InstrumentPanel (BardbarianProcessor&, int hand = 0, bool compact = false);
+    explicit InstrumentPanel (BardbarianProcessor&);
     ~InstrumentPanel() override;
     void resized() override;
     void paint (juce::Graphics&) override;
@@ -28,8 +28,6 @@ public:
 
 private:
     BardbarianProcessor& proc;
-    const int hand;
-    const bool compact;
     std::unique_ptr<InstrumentTemplateBox> templates;
     juce::Label templateLabel { {}, "Instrument template:" };
     juce::ComboBox pluginBox;

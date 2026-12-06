@@ -211,25 +211,12 @@ void PianoRoll::paint (juce::Graphics& g)
             g.drawVerticalLine ((int) endX, (float) ga.getY(), (float) ga.getBottom());
         }
 
-        // ---------------- the other hand, drawn faintly behind
-        if (proc.isLeftHandOn())
-        {
-            const auto& other = proc.getClip (1 - proc.getActiveHand());
-            g.setColour (t.accent2.withAlpha (0.22f));
-            for (auto& n : other.notes)
-            {
-                juce::Rectangle<float> r (beatToX (n.start), pitchToY (n.pitch), (float) (n.length * ppb), rowH);
-                if (r.intersects (ga.toFloat())) g.drawRoundedRectangle (r.reduced (1.0f), 2.5f, 1.0f);
-            }
-        }
-
         // ---------------- notes
-        const bool left = proc.getActiveHand() == LeftHand;
         for (auto& n : c.notes)
         {
             juce::Rectangle<float> r (beatToX (n.start), pitchToY (n.pitch), (float) (n.length * ppb), rowH);
             if (! r.intersects (ga.toFloat())) continue;
-            auto base = n.selected ? t.noteSel : (left ? t.accent2 : t.note);
+            auto base = n.selected ? t.noteSel : t.note;
             base = base.withMultipliedBrightness (0.65f + 0.45f * n.velocity);
             g.setColour (base);
             g.fillRoundedRectangle (r.reduced (0.5f, 0.5f), 2.5f);
