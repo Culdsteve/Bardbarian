@@ -12,10 +12,27 @@ permissions:
 env:
   APP_VERSION: "3.1.0"
   RELEASE_TAG: "v3.1.0"
+  # builds upload straight to the release (no Actions artifact storage)
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
 
 jobs:
   # ---------------------------------------------------------------------------
+  prepare:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create (as a draft) or update the release
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" --title "Bardbarian $APP_VERSION" --notes-file packaging/RELEASE_NOTES.md
+          else
+            gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" --title "Bardbarian $APP_VERSION" --notes-file packaging/RELEASE_NOTES.md
+          fi
+
+  # ---------------------------------------------------------------------------
   linux:
+    needs: prepare
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +55,7 @@ jobs:
           unzip -q pv.zip
           xvfb-run -a ./pluginval --strictness-level 8 --validate-in-process --timeout-ms 600000 \
             "build/Bardbarian_artefacts/Release/VST3/Bardbarian.vst3"
-      - name: Render the demo arps & motifs (MP3 + two-track MIDI)
+      - name: Render the demo song sections (MP3 + MIDI)
         run: build/BardbarianRender_artefacts/Release/BardbarianRender demos
       - name: Package Linux tarball
         run: |
@@ -52,17 +69,12 @@ jobs:
           chmod +x "dist/$D/install.sh"
           tar -C dist -czf "dist/$D.tar.gz" "$D"
           rm -rf "dist/$D"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux
-          path: dist/*
-      - uses: actions/upload-artifact@v4
-        with:
-          name: demos
-          path: demos/*
+      - name: Upload to the release
+        run: gh release upload "$RELEASE_TAG" dist/* demos/* --clobber
 
   # ---------------------------------------------------------------------------
   windows:
+    needs: prepare
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -129,15 +141,13 @@ jobs:
         shell: pwsh
         run: |
           Compress-Archive -Path "stage\windows\*" -DestinationPath "dist\Bardbarian-$env:APP_VERSION-Windows-x64-Portable.zip" -Force
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: |
-            dist/*.exe
-            dist/*.zip
+      - name: Upload to the release
+        shell: bash
+        run: gh release upload "$RELEASE_TAG" dist/*.exe dist/*.zip --clobber
 
   # ---------------------------------------------------------------------------
   macos:
+    needs: prepare
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
@@ -182,37 +192,22 @@ jobs:
           if [ "${{ steps.cert.outputs.signed }}" != "true" ]; then SUFFIX="-unsigned"; unset MACOS_DEV_ID_APP MACOS_DEV_ID_INSTALLER; fi
           bash packaging/macos/build_pkg.sh build/Bardbarian_artefacts/Release "$APP_VERSION" \
                "dist/Bardbarian-${APP_VERSION}-macOS-Universal${SUFFIX}.pkg" extras
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos
-          path: dist/*.pkg
+      - name: Upload to the release
+        run: gh release upload "$RELEASE_TAG" dist/*.pkg --clobber
 
   # ---------------------------------------------------------------------------
   release:
-    needs: [linux, windows, macos]
-    # publish whatever built; the macOS .pkg is added once a macOS runner is available
-    if: ${{ always() }}
+    needs: [linux, windows]
+    # publish once Linux and Windows are in; the macOS .pkg is added whenever a macOS runner finishes
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-      - name: Collect files
-        if: needs.linux.result == 'success' && needs.windows.result == 'success'
+      - name: Checksums and publish
         run: |
-          mkdir -p upload
-          find artifacts -type f -exec cp {} upload/ \;
-          (cd upload && sha256sum * > SHA256SUMS.txt)
-          ls -l upload
-      - name: Publish GitHub release
-        if: needs.linux.result == 'success' && needs.windows.result == 'success'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          target_commitish: ${{ github.sha }}
-          name: "Bardbarian ${{ env.APP_VERSION }}"
-          body_path: packaging/RELEASE_NOTES.md
-          files: upload/*
-          make_latest: true
-          fail_on_unmatched_files: true
+          mkdir upload && cd upload
+          gh release download "$RELEASE_TAG"
+          rm -f SHA256SUMS.txt
+          sha256sum * > SHA256SUMS.txt
+          ls -l
+          gh release upload "$RELEASE_TAG" SHA256SUMS.txt --clobber
+          gh release edit "$RELEASE_TAG" --draft=false --latest --notes-file ../packaging/RELEASE_NOTES.md
