@@ -412,13 +412,49 @@ GenParams BardbarianProcessor::genParams() const
     return g;
 }
 
-Clip BardbarianProcessor::postProcess (Clip c, juce::int64 seed) const
+Clip BardbarianProcessor::postProcess (Clip c, juce::int64 seed, int noteLen) const
 {
     Generator::applyRests (c, apvts.getRawParameterValue (IDs::rest)->load(), seed);
     // the Ending section finishes on a held final chord: no loop-end gap there
     if (c.section != Generator::SectionEnding)
         Generator::applyLoopEnd (c, apvts.getRawParameterValue (IDs::loopEnd)->load() * c.beatsPerBar());
+    Transforms::setNoteLength (c, noteLen < 0 ? noteLength : noteLen, false);
+    refreshBass (c);
+    if (noteLen >= 0 && bassOn)
+    {
+        Clip b = c; b.notes = c.bass; b.bass.clear();
+        Transforms::setNoteLength (b, noteLen, false);
+        c.bass = b.notes;
+    }
     return c;
+}
+
+void BardbarianProcessor::refreshBass (Clip& c) const
+{
+    c.bass.clear();
+    if (! bassOn) return;
+    Clip b = c;
+    b.notes = Generator::makeBass (c);
+    b.bass.clear();
+    Transforms::setNoteLength (b, noteLength, false);   // the note-length setting covers the bass too
+    c.bass = b.notes;
+}
+
+void BardbarianProcessor::setBassOn (bool on)
+{
+    bassOn = on;
+    Clip c = T.clip;
+    refreshBass (c);
+    commitClip (c);
+}
+
+void BardbarianProcessor::setNoteLength (int index)
+{
+    noteLength = juce::jlimit (0, Transforms::noteLengthNames().size() - 1, index);
+    if (noteLength == 0) { sendChangeMessage(); return; }   // Free: leave the current notes alone
+    Clip c = T.clip;
+    Transforms::setNoteLength (c, noteLength, true);
+    commitClip (c);
 }
 
 void BardbarianProcessor::generateNew (bool newSeed)
@@ -445,7 +481,9 @@ void BardbarianProcessor::setSection (int section, bool regenerate)
 
 void BardbarianProcessor::makeVariation()
 {
-    commitClip (Generator::variation (T.clip, rng));
+    auto c = Generator::variation (T.clip, rng);
+    refreshBass (c);
+    commitClip (c);
 }
 
 void BardbarianProcessor::diceContext (Clip& c, juce::Random& r) const
@@ -509,6 +547,7 @@ void BardbarianProcessor::rollDice()
         static const int bars[] = { 2, 4, 4, 4, 8 };
         setParamValue (apvts, IDs::length, (float) bars[rng.nextInt (5)]);
     }
+    if (! isLocked ("noteLength")) noteLength = rng.nextFloat() < 0.5f ? 0 : 1 + rng.nextInt (Transforms::noteLengthNames().size() - 1);
     if (! isLocked ("chordType")) setParamValue (apvts, IDs::chordType, (float) rng.nextInt ((int) Theory::chordTypes().size()));
     if (! isLocked ("instrument") && T.hosted == nullptr)
     {
@@ -900,6 +939,85 @@ bool BardbarianProcessor::loadFxTemplate (const juce::File& f)
     return true;
 }
 
+// ============================================================================ generator templates
+bool BardbarianProcessor::saveGeneratorTemplate (const juce::File& f)
+{
+    juce::ValueTree v ("GEN_TEMPLATE");
+    v.setProperty ("version", 1, nullptr);
+    v.setProperty ("templateName", f.getFileNameWithoutExtension(), nullptr);
+    v.appendChild (apvts.copyState(), nullptr);   // every parameter: generator, performance, synth, FX, mixer
+
+    juce::ValueTree x ("SETTINGS");
+    x.setProperty ("genMode", (int) T.genMode, nullptr);
+    x.setProperty ("genStyle", T.genStyle, nullptr);
+    x.setProperty ("section", T.section, nullptr);
+    x.setProperty ("bassOn", bassOn, nullptr);
+    x.setProperty ("noteLength", noteLength, nullptr);
+    x.setProperty ("exportKey", exportKey, nullptr);
+    x.setProperty ("exportOctave", exportOctave, nullptr);
+    x.setProperty ("mixerPreset", currentMixerPreset, nullptr);
+    x.setProperty ("presetName", currentPresetName, nullptr);
+    x.setProperty ("presetCategory", currentPresetCategory, nullptr);
+    x.setProperty ("snapRec", snapRecording, nullptr);
+    juce::StringArray lk;
+    for (auto& kv : locks) if (kv.second) lk.add (kv.first);
+    x.setProperty ("locks", lk.joinIntoString (","), nullptr);
+    v.appendChild (x, nullptr);
+
+    auto ctx = T.clip.toValueTree();   // saga, key, scale, time signature, BPM, progression, grid... but no notes
+    for (int i = ctx.getNumChildren(); --i >= 0;) ctx.removeChild (i, nullptr);
+    v.appendChild (ctx, nullptr);
+
+    if (auto xml = v.createXml()) return xml->writeTo (f);
+    return false;
+}
+
+bool BardbarianProcessor::loadGeneratorTemplate (const juce::File& f)
+{
+    auto xml = juce::XmlDocument::parse (f);
+    if (xml == nullptr) return false;
+    auto v = juce::ValueTree::fromXml (*xml);
+    if (! v.hasType ("GEN_TEMPLATE")) return false;
+
+    auto params = v.getChildWithName (apvts.state.getType());
+    if (params.isValid())
+        for (auto p : params)
+            if (p.hasProperty ("id") && apvts.getParameter (p.getProperty ("id").toString()) != nullptr)
+                setParamValue (apvts, p.getProperty ("id").toString(), (float) (double) p.getProperty ("value"));
+
+    auto x = v.getChildWithName ("SETTINGS");
+    T.genMode = (GenMode) (int) x.getProperty ("genMode", (int) T.genMode);
+    T.genStyle = juce::jlimit (0, Generator::stylesFor (T.genMode).size() - 1, (int) x.getProperty ("genStyle", T.genStyle));
+    T.section = juce::jlimit (0, Generator::sectionNames().size() - 1, (int) x.getProperty ("section", T.section));
+    bassOn = x.getProperty ("bassOn", bassOn);
+    noteLength = juce::jlimit (0, Transforms::noteLengthNames().size() - 1, (int) x.getProperty ("noteLength", noteLength));
+    exportKey = juce::jlimit (-1, 11, (int) x.getProperty ("exportKey", exportKey));
+    exportOctave = juce::jlimit (-2, 2, (int) x.getProperty ("exportOctave", exportOctave));
+    currentMixerPreset = x.getProperty ("mixerPreset", currentMixerPreset);
+    currentPresetName = x.getProperty ("presetName", currentPresetName).toString();
+    currentPresetCategory = x.getProperty ("presetCategory", currentPresetCategory).toString();
+    snapRecording = x.getProperty ("snapRec", snapRecording);
+    locks.clear();
+    for (auto& k : juce::StringArray::fromTokens (x.getProperty ("locks", "").toString(), ",", ""))
+        if (k.isNotEmpty()) locks[k] = true;
+
+    auto ctxTree = v.getChildWithName ("CLIP");
+    if (ctxTree.isValid())
+    {
+        auto ctx = Clip::fromValueTree (ctxTree);
+        Clip c = T.clip;
+        c.saga = ctx.saga; c.key = ctx.key; c.scaleIndex = ctx.scaleIndex; c.sig = ctx.sig; c.bpm = ctx.bpm;
+        c.progression = ctx.progression; c.grid = ctx.grid; c.rootOctave = ctx.rootOctave;
+        c.section = ctx.section;
+        replaceCurrent (c);
+    }
+    regenPending.store (false);
+    generateNew (false);   // same seed, the template's settings (undoable)
+    regenPending.store (false);
+    sendChangeMessage();
+    return true;
+}
+
 // ============================================================================ state
 juce::ValueTree BardbarianProcessor::extraState() const
 {
@@ -919,6 +1037,8 @@ juce::ValueTree BardbarianProcessor::extraState() const
     v.setProperty ("mixerPreset", currentMixerPreset, nullptr);
     v.setProperty ("exportKey", exportKey, nullptr);
     v.setProperty ("exportOctave", exportOctave, nullptr);
+    v.setProperty ("bassOn", bassOn, nullptr);
+    v.setProperty ("noteLength", noteLength, nullptr);
     juce::StringArray lk;
     for (auto& kv : locks) if (kv.second) lk.add (kv.first);
     v.setProperty ("locks", lk.joinIntoString (","), nullptr);
@@ -962,6 +1082,8 @@ void BardbarianProcessor::restoreExtraState (const juce::ValueTree& v)
     currentMixerPreset = v.getProperty ("mixerPreset", Mixer::defaultPreset());
     exportKey = juce::jlimit (-1, 11, (int) v.getProperty ("exportKey", -1));
     exportOctave = juce::jlimit (-2, 2, (int) v.getProperty ("exportOctave", 0));
+    bassOn = v.getProperty ("bassOn", false);
+    noteLength = juce::jlimit (0, Transforms::noteLengthNames().size() - 1, (int) v.getProperty ("noteLength", 0));
     locks.clear();
     for (auto& k : juce::StringArray::fromTokens (v.getProperty ("locks", "").toString(), ",", ""))
         if (k.isNotEmpty()) locks[k] = true;
@@ -1041,21 +1163,24 @@ juce::String BardbarianProcessor::exportBaseName() const { return exportBaseName
 
 bool BardbarianProcessor::exportClipMidi (const Clip& c, const juce::File& f) const
 {
-    return ClipIO::writeMidiTracks ({ bakeForExport (c, 1) }, f);
+    // melody file + "<name> Bass.mid" when the clip has a bass
+    return ! ClipIO::writeMidiWithBass (bakeForExport (c, 1), f).isEmpty();
 }
 
 bool BardbarianProcessor::exportMidi (const juce::File& f) { return exportClipMidi (T.clip, f); }
 
-juce::File BardbarianProcessor::writeTempMidiForDrag (const Clip& c) const
+juce::StringArray BardbarianProcessor::writeTempMidiForDrag (const Clip& c) const
 {
     auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("BardbarianDrag");
     dir.createDirectory();
     auto f = dir.getChildFile (ClipIO::safeFileName (exportBaseName (c)) + ".mid");
-    exportClipMidi (c, f);
-    return f;
+    ClipIO::bassFileFor (f).deleteFile();
+    juce::StringArray paths;
+    for (auto& w : ClipIO::writeMidiWithBass (bakeForExport (c, 1), f)) paths.add (w.getFullPathName());
+    return paths;
 }
 
-juce::File BardbarianProcessor::writeTempMidiForDrag() { return writeTempMidiForDrag (T.clip); }
+juce::StringArray BardbarianProcessor::writeTempMidiForDrag() { return writeTempMidiForDrag (T.clip); }
 
 juce::AudioBuffer<float> BardbarianProcessor::renderHostedPart (const Clip& baked, double sr, double tail)
 {
@@ -1136,7 +1261,9 @@ Clip BardbarianProcessor::makeRandomClip (const Clip& context, juce::Random& r, 
         if (! isLocked ("range"))   g.range = rr (0.1f, 0.8f);
         if (! isLocked ("length"))  { static const int bars[] = { 2, 4, 4, 4, 8 }; g.lengthBars = bars[r.nextInt (5)]; }
     }
-    auto c = postProcess (Generator::generate (ctx, g), g.seed);
+    int noteLen = noteLength;
+    if (dice && ! isLocked ("noteLength")) noteLen = r.nextFloat() < 0.5f ? 0 : 1 + r.nextInt (Transforms::noteLengthNames().size() - 1);
+    auto c = postProcess (Generator::generate (ctx, g), g.seed, noteLen);
     if (dice)
     {
         if (! isLocked ("vel"))  Transforms::randomizeVelocities (c, r);
@@ -1152,10 +1279,10 @@ juce::String BardbarianProcessor::exportItem (const Clip& item, const juce::File
     // one unique stem for every file type of this item
     juce::String stem = base;
     for (int i = 2; folder.getChildFile (stem + ".mid").exists() || folder.getChildFile (stem + ".mp3").exists()
-                    || folder.getChildFile (stem + ".wav").exists(); ++i)
+                    || folder.getChildFile (stem + ".wav").exists() || folder.getChildFile (stem + " Bass.mid").exists(); ++i)
         stem = base + " (" + juce::String (i) + ")";
     bool ok = true;
-    if (midi) ok = ClipIO::writeMidiTracks ({ baked }, folder.getChildFile (stem + ".mid")) && ok;
+    if (midi) ok = ! ClipIO::writeMidiWithBass (baked, folder.getChildFile (stem + ".mid")).isEmpty() && ok;
     if (mp3 || wav)
     {
         const double sr = getSampleRate() > 0 ? getSampleRate() : 44100.0;
@@ -1171,6 +1298,7 @@ void BardbarianProcessor::clearAll()
 {
     auto c = T.clip;
     c.notes.clear();
+    c.bass.clear();
     commitClip (c);
 }
 
@@ -1188,6 +1316,8 @@ bool BardbarianProcessor::importMidi (const juce::File& f, juce::String& error)
     c.sig = imported.sig;
     c.bpm = juce::jlimit (30.0, 240.0, imported.bpm);
     c.lengthBeats = juce::jlimit (c.beatsPerBar(), c.beatsPerBar() * 64.0, imported.lengthBeats);
+    c.clampToLength();
+    refreshBass (c);
     commitClip (c);
     return true;
 }

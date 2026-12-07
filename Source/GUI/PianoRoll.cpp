@@ -70,6 +70,7 @@ void PianoRoll::zoomToFit()
     scrollBeat = 0;
     int lo = 127, hi = 0;
     for (auto& n : c.notes) { lo = juce::jmin (lo, n.pitch); hi = juce::jmax (hi, n.pitch); }
+    for (auto& n : c.bass)  { lo = juce::jmin (lo, n.pitch); hi = juce::jmax (hi, n.pitch); }
     if (c.notes.empty()) { lo = c.rootMidi() - 12; hi = c.rootMidi() + 12; }
     const int span = juce::jmax (24, hi - lo + 6);
     rowH = juce::jlimit (5.0f, 22.0f, (float) ga.getHeight() / (float) span);
@@ -209,6 +210,33 @@ void PianoRoll::paint (juce::Graphics& g)
             g.fillRect (juce::Rectangle<float> (endX, (float) ga.getY(), ga.getRight() - endX, (float) ga.getHeight()));
             g.setColour (t.accent2);
             g.drawVerticalLine ((int) endX, (float) ga.getY(), (float) ga.getBottom());
+        }
+
+        // ---------------- bass track (display only, its own colour)
+        if (! c.bass.empty())
+        {
+            const auto bc = Themes::bassColour (t);
+            for (auto& n : c.bass)
+            {
+                juce::Rectangle<float> r (beatToX (n.start), pitchToY (n.pitch), (float) (n.length * ppb), rowH);
+                if (! r.intersects (ga.toFloat())) continue;
+                const auto base = bc.withMultipliedBrightness (0.7f + 0.4f * n.velocity);
+                g.setColour (base.withAlpha (0.9f));
+                g.fillRoundedRectangle (r.reduced (0.5f, 0.5f), 2.5f);
+                g.setColour (base.darker (0.7f));
+                g.drawRoundedRectangle (r.reduced (0.5f, 0.5f), 2.5f, 0.8f);
+                if (rowH >= 6.0f && r.getWidth() > 8.0f)
+                {
+                    const float fs = juce::jlimit (6.0f, 11.0f, rowH - 1.0f);
+                    g.setColour (t.bg.withAlpha (0.9f));
+                    g.setFont (juce::Font (juce::FontOptions (fs, juce::Font::bold)));
+                    g.drawText (r.getWidth() > fs * 2.6f ? Theory::noteName (n.pitch) : Theory::keyNames()[n.pitch % 12],
+                                r.reduced (2, 0), juce::Justification::centredLeft, false);
+                }
+            }
+            g.setColour (bc);
+            g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+            g.drawText ("BASS", ga.reduced (8, 4).removeFromBottom (14), juce::Justification::bottomLeft);
         }
 
         // ---------------- notes

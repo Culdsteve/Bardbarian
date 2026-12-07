@@ -64,7 +64,32 @@ juce::AudioBuffer<float> render (const Clip& clip, const SynthParams& sp, const 
     return out;
 }
 
+static Clip bakeMelody (const Clip& clip, ArpPlayer::Settings st, int passes, double sr);
+
 Clip bake (const Clip& clip, ArpPlayer::Settings st, int passes, double sr)
+{
+    // The melody is baked with every performance setting; the bass is baked on its own as written
+    // (no chord, no strum) so it stays a separate track.
+    Clip melody = clip;
+    melody.bass.clear();
+    Clip out = bakeMelody (melody, st, passes, sr);
+    if (! clip.bass.empty())
+    {
+        Clip b = clip;
+        b.notes = clip.bass;
+        b.bass.clear();
+        auto bs = st;
+        bs.chordMode = false;
+        bs.strumType = 0;
+        bs.strumMs = 0.0;
+        bs.strumVary = 0.0f;
+        out.bass = bakeMelody (b, bs, passes, sr).notes;
+        out.sortNotes();
+    }
+    return out;
+}
+
+static Clip bakeMelody (const Clip& clip, ArpPlayer::Settings st, int passes, double sr)
 {
     constexpr int block = 512;
     Clip out = clip;

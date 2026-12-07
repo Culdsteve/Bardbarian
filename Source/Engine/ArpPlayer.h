@@ -96,7 +96,7 @@ public:
     RecordFifo recordFifo;
 
 private:
-    struct Active { int pitch; double samplesLeft; };
+    struct Active { int pitch; double samplesLeft; bool bass = false; };
     struct Pending { int pitch; float vel; double lenSamples; double due; double clipPos; double strumBeats; };
     struct GroupNote { int pitch; float vel; double lenBeats; };
 
@@ -118,7 +118,7 @@ private:
     std::array<std::atomic<bool>, 128> activeFlags {};
 
     void noteOn (juce::MidiBuffer& out, int pitch, float vel, double lenSamples, int offset, const Settings&, double beatAt, double clipPosAt,
-                 double strumBeats = 0.0);
+                 double strumBeats = 0.0, bool bass = false);
     void emitGroup (juce::MidiBuffer& out, int offset, int s0, int s1, double rate, double beatsPerSample,
                     const Settings&, double clipPosAt, double clipLen);
     void advance (juce::MidiBuffer& out, int s0, int s1, double beatsPerSample, const Settings&);

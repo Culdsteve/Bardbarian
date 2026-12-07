@@ -20,6 +20,12 @@ namespace arp::Transforms
     /** Transpose a whole clip to the nearest instance of `key` (-1 = keep) plus `octaves`. */
     void transposeForExport (Clip&, int key, int octaves);
 
+    /** Note-length choices: "Free", "1/1" ... "1/32", "Legato" (index 0 = Free: lengths are left alone). */
+    juce::StringArray noteLengthNames();
+    double noteLengthBeats (int index);     // 0 = Free, -1 = Legato
+    /** Sets every note (and the bass, if asked) to the chosen length, clamped to the clip end. */
+    void setNoteLength (Clip&, int index, bool includeBass = true);
+
     /** Conform a clip to another key / scale (transpose by key delta then snap into the scale). */
     void conformTo (Clip&, int key, int scaleIndex);
     /** Concatenate clips, conforming to the first clip's key, scale and bpm. */

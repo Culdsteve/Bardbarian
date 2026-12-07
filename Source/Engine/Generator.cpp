@@ -758,6 +758,7 @@ Clip generate (const Clip& context, const GenParams& p)
 {
     Clip c = context;
     c.notes.clear();
+    c.bass.clear();
     c.mode = p.mode;
     c.style = p.style;
     c.lengthBeats = juce::jlimit (1, 16, p.lengthBars) * c.beatsPerBar();
@@ -858,6 +859,59 @@ Clip variation (const Clip& src, juce::Random& rng)
     c.name = NameGenerator::generate (c, rng);
     return c;
 }
+std::vector<Note> makeBass (const Clip& c)
+{
+    std::vector<Note> out;
+    if (c.lengthBeats <= 0) return out;
+    const auto& sc = c.scale();
+    const double bpb = c.beatsPerBar();
+    // the pulse the bass can land on: dotted quarter in compound metres, else the beat
+    const double pulse = (c.sig.den == 8 && c.sig.num % 3 == 0) ? 1.5 : (c.sig.den == 8 ? 1.0 : 4.0 / juce::jmax (1, c.sig.den));
+    int lowestMelody = 127;
+    for (auto& n : c.notes) lowestMelody = juce::jmin (lowestMelody, n.pitch);
+    const int ceiling = juce::jlimit (40, 55, lowestMelody - 3);   // keep the bass under the melody
+
+    auto fold = [ceiling] (int p)
+    {
+        while (p > ceiling) p -= 12;
+        while (p < 28) p += 12;
+        return p;
+    };
+
+    for (int bar = 0; bar < c.numBars(); ++bar)
+    {
+        const double b0 = bar * bpb, b1 = juce::jmin (c.lengthBeats, b0 + bpb);
+        if (b1 <= b0 + 1.0e-9) break;
+        const int deg = c.degreeAtBeat (b0 + 1.0e-3);
+        const int rootP = Theory::degreeToPitch (c.rootMidi(), sc, deg);
+        const int root = fold (rootP - 24);
+        const int fifth = root + (Theory::degreeToPitch (c.rootMidi(), sc, deg + 4) - rootP);
+        const int octave = root + 12 <= ceiling + 7 ? root + 12 : fifth;
+
+        float velSum = 0; int velN = 0;
+        std::vector<double> onsets { b0 };
+        for (double t = b0 + pulse; t < b1 - 1.0e-6; t += pulse)
+            for (auto& n : c.notes)
+                if (n.start >= t - 0.02 && n.start < t + pulse * 0.5) { onsets.push_back (t); break; }
+        for (auto& n : c.notes)
+            if (n.start >= b0 - 1.0e-9 && n.start < b1 - 1.0e-9) { velSum += n.velocity; ++velN; }
+        const float vel = juce::jlimit (0.3f, 0.95f, (velN > 0 ? velSum / (float) velN : 0.6f) * 0.92f);
+
+        for (size_t i = 0; i < onsets.size(); ++i)
+        {
+            Note n;
+            n.start = onsets[i];
+            const double next = i + 1 < onsets.size() ? onsets[i + 1] : b1;
+            n.length = juce::jmax (1.0 / 16.0, (next - n.start) * 0.95);
+            n.pitch = i == 0 ? root : (i % 2 == 1 ? fifth : (i % 4 == 2 ? octave : root));
+            n.pitch = juce::jlimit (0, 127, n.pitch);
+            n.velocity = juce::jlimit (0.2f, 1.0f, i == 0 ? vel + 0.05f : vel - 0.06f);
+            out.push_back (n);
+        }
+    }
+    return out;
+}
+
 void applyRests (Clip& c, float amount, juce::int64 seed)
 {
     amount = juce::jlimit (0.0f, 1.0f, amount);

@@ -335,7 +335,8 @@ static int selfTest()
     // ---- file names start with key, scale and tempo
     {
         Clip c; c.key = 2; c.scaleIndex = scaleByName ("Lydian"); c.bpm = 90; c.name = "Moonlit Glade";
-        check (ClipIO::exportBaseName (c) == "D Lydian 90bpm - Moonlit Glade", "export file name: \"D Lydian 90bpm - Name\"");
+        c.section = Generator::SectionVerse;
+        check (ClipIO::exportBaseName (c) == "D Lydian 90bpm Verse - Moonlit Glade", "export file name: \"D Lydian 90bpm Verse - Name\"");
     }
     // ---- multi-track MIDI writer: one track per clip, track 2 on channel 2
     {
@@ -489,6 +490,93 @@ static int selfTest()
         GenParams g2; g2.seed = 4242;
         check (Generator::generate (c, g2).name == Generator::generate (c, g2).name && Generator::generate (c, g2).name.isNotEmpty(),
                "song names are seeded and non-empty");
+    }
+
+    // ---- 3.2 bass track
+    {
+        Clip c; c.key = 0; c.scaleIndex = 0; c.bpm = 100; c.lengthBeats = 16; c.progression = { 0, 3, 4, 0 };
+        c.notes = { { 72, 0.0, 0.5, 0.8f }, { 76, 1.0, 0.5, 0.7f }, { 79, 2.5, 0.5, 0.7f }, { 77, 4.0, 1.0, 0.8f },
+                    { 74, 8.0, 0.5, 0.8f }, { 71, 9.0, 0.5, 0.8f }, { 72, 12.0, 2.0, 0.8f } };
+        auto bass = Generator::makeBass (c);
+        bool roots = true, under = true, onBars = true;
+        const int expectPc[] = { 0, 5, 7, 0 };   // C F G C
+        for (int bar = 0; bar < 4; ++bar)
+        {
+            bool found = false;
+            for (auto& n : bass)
+                if (std::abs (n.start - bar * 4.0) < 1.0e-9) { found = true; roots &= (n.pitch % 12) == expectPc[bar]; }
+            onBars &= found;
+        }
+        for (auto& n : bass) under &= n.pitch < 71 && n.pitch >= 28;
+        check (onBars && roots, "bass: chord root on every bar's downbeat (C F G C)");
+        check (under, "bass: stays in a bass register under the melody");
+        bool follows = false;
+        for (auto& n : bass) follows |= std::abs (n.start - 1.0) < 1.0e-9;   // melody onset on beat 2 of bar 1
+        check (follows, "bass: adds notes where the melody has onsets");
+        check (Generator::makeBass (c) == bass, "bass: deterministic");
+
+        // played with the clip, never recorded, never chorded
+        c.bass = bass;
+        ArpPlayer p; p.prepare (48000); p.setClip (std::make_shared<Clip> (c));
+        ArpPlayer::Settings st; st.transportPlaying = true; st.recording = true; st.loop = false;
+        st.chordMode = true; st.chordType = chordByName ("Major");
+        auto r = runPlayer (p, st, c.bpm, 1200);
+        int bassOns = 0, recBass = 0;
+        for (auto& h : r.ons) if (h.pitch < 60) ++bassOns;
+        p.recordFifo.drain ([&recBass] (const RecEvent& e) { if (e.velocity > 0 && e.pitch < 60) ++recBass; });
+        check (bassOns == (int) bass.size() && recBass == 0, "bass: plays every note once (no chord), is not recorded");
+
+        // bake keeps it as a separate track
+        auto baked = OfflineRenderer::bake (c, st);
+        bool melodyClean = true;
+        for (auto& n : baked.notes) melodyClean &= n.pitch >= 60;
+        check (baked.bass.size() == bass.size() && melodyClean, "bake: bass stays a separate track");
+
+        // two MIDI files, the second with "Bass" after the name
+        c.name = "Moonlit Glade"; c.section = (int) Generator::SectionEnding;
+        auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("arpv-bass-test");
+        dir.deleteRecursively(); dir.createDirectory();
+        auto f = dir.getChildFile (ClipIO::exportBaseName (c) + ".mid");
+        auto files = ClipIO::writeMidiWithBass (c, f);
+        check (files.size() == 2 && files[1].getFileName() == "C Major (Ionian) 100bpm Ending - Moonlit Glade Bass.mid"
+                   && files[0].getFileName() == "C Major (Ionian) 100bpm Ending - Moonlit Glade.mid",
+               "MIDI export: melody file + \"... Bass.mid\" file");
+        juce::FileInputStream in (files[1]);
+        juce::MidiFile mf;
+        int n = 0;
+        if (in.openedOk() && mf.readFrom (in))
+            for (auto* ev : *mf.getTrack (0)) if (ev->message.isNoteOn()) ++n;
+        check (n == (int) bass.size(), "bass MIDI file holds exactly the bass notes");
+        dir.deleteRecursively();
+
+        // session round trip and transforms
+        auto back = Clip::fromValueTree (c.toValueTree());
+        check (back.bass == c.bass && back.section == c.section && back.notes == c.notes, "clip state keeps the bass track and section");
+        auto up = c; Transforms::transposeForExport (up, -1, 1);
+        check (up.bass.front().pitch == c.bass.front().pitch + 12, "export octave moves the bass too");
+        auto ch = Transforms::chain ({ c, c }, { 1, 1 });
+        check (ch.bass.size() == 2 * c.bass.size() && ch.section == -1, "pattern chain carries the bass (and no single section)");
+    }
+    // ---- 3.2 song type in the export name
+    {
+        Clip c; c.key = 2; c.scaleIndex = scaleByName ("Lydian"); c.bpm = 84; c.name = "Spiral"; c.section = (int) Generator::SectionIntro;
+        check (ClipIO::exportBaseName (c) == "D Lydian 84bpm Intro - Spiral", "export name: section after the BPM, before the name");
+        Clip ctx; ctx.key = 2; GenParams g; g.seed = 9; g.section = (int) Generator::SectionPreChorus;
+        check (Generator::generate (ctx, g).section == (int) Generator::SectionPreChorus, "generated clips remember their section");
+    }
+    // ---- 3.2 note length
+    {
+        Clip c; c.lengthBeats = 8; c.notes = { { 60, 0.0, 0.25, 0.8f }, { 64, 1.0, 0.25, 0.8f }, { 67, 7.5, 0.25, 0.8f } };
+        c.bass = { { 36, 0.0, 4.0, 0.8f } };
+        const auto names = Transforms::noteLengthNames();
+        auto q = c; Transforms::setNoteLength (q, names.indexOf ("1/4"));
+        bool all = true;
+        for (auto& n : q.notes) all &= std::abs (n.length - (n.start > 7.0 ? 0.5 : 1.0)) < 1.0e-9;   // clamped at the clip end
+        check (all && std::abs (q.bass[0].length - 1.0) < 1.0e-9, "note length 1/4 sets every note (and the bass), clamped to the end");
+        auto l = c; Transforms::setNoteLength (l, names.indexOf ("Legato"));
+        check (std::abs (l.notes[0].length - 1.0) < 1.0e-9 && std::abs (l.notes[1].length - 6.5) < 1.0e-9, "note length Legato: until the next note");
+        auto f = c; Transforms::setNoteLength (f, 0);
+        check (f.notes == c.notes, "note length Free leaves the notes alone");
     }
 
     std::cout << (failures == 0 ? "All self-tests passed\n" : "Self-tests FAILED\n");

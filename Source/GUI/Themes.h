@@ -15,6 +15,12 @@ namespace Themes
 {
     const std::vector<Theme>& all();
     const Theme& byName (const juce::String&);
+    /** Bass notes: the theme's note colour turned to the opposite hue, so the bass always stands out. */
+    inline juce::Colour bassColour (const Theme& t)
+    {
+        auto c = t.note.withRotatedHue (0.5f);
+        return c.withSaturation (juce::jmax (0.55f, c.getSaturation())).withBrightness (juce::jmax (0.75f, c.getBrightness()));
+    }
 }
 
 class FantasyLookAndFeel : public juce::LookAndFeel_V4

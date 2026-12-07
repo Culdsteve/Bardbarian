@@ -22,23 +22,25 @@ int Clip::degreeAtBeat (double beat) const
 
 void Clip::sortNotes()
 {
-    std::stable_sort (notes.begin(), notes.end(), [] (const Note& a, const Note& b)
-    {
-        return a.start < b.start || (a.start == b.start && a.pitch < b.pitch);
-    });
+    auto less = [] (const Note& a, const Note& b) { return a.start < b.start || (a.start == b.start && a.pitch < b.pitch); };
+    std::stable_sort (notes.begin(), notes.end(), less);
+    std::stable_sort (bass.begin(), bass.end(), less);
 }
 
 void Clip::clampToLength()
 {
-    notes.erase (std::remove_if (notes.begin(), notes.end(), [this] (const Note& n)
+    for (auto* v : { &notes, &bass })
     {
-        return n.start >= lengthBeats - 1.0e-9 || n.start < -1.0e-9 || n.pitch < 0 || n.pitch > 127;
-    }), notes.end());
-    for (auto& n : notes)
-    {
-        n.length = juce::jlimit (1.0 / 64.0, juce::jmax (1.0 / 64.0, lengthBeats - n.start), n.length);
-        n.velocity = juce::jlimit (0.05f, 1.0f, n.velocity);
-        n.gate = juce::jlimit (0.05f, 2.0f, n.gate);
+        v->erase (std::remove_if (v->begin(), v->end(), [this] (const Note& n)
+        {
+            return n.start >= lengthBeats - 1.0e-9 || n.start < -1.0e-9 || n.pitch < 0 || n.pitch > 127;
+        }), v->end());
+        for (auto& n : *v)
+        {
+            n.length = juce::jlimit (1.0 / 64.0, juce::jmax (1.0 / 64.0, lengthBeats - n.start), n.length);
+            n.velocity = juce::jlimit (0.05f, 1.0f, n.velocity);
+            n.gate = juce::jlimit (0.05f, 2.0f, n.gate);
+        }
     }
     sortNotes();
 }
@@ -51,7 +53,7 @@ bool Clip::anySelected() const
 
 bool Clip::sameContent (const Clip& o) const
 {
-    return name == o.name && notes == o.notes && key == o.key && scaleIndex == o.scaleIndex
+    return name == o.name && notes == o.notes && bass == o.bass && key == o.key && scaleIndex == o.scaleIndex
            && sig == o.sig && saga == o.saga && section == o.section && bpm == o.bpm
            && progression == o.progression && lengthBeats == o.lengthBeats && grid == o.grid;
 }
@@ -76,16 +78,21 @@ juce::ValueTree Clip::toValueTree() const
     juce::StringArray prog;
     for (auto d : progression) prog.add (juce::String (d));
     v.setProperty ("prog", prog.joinIntoString (","), nullptr);
-    for (auto& n : notes)
+    auto addNotes = [&v] (const std::vector<Note>& list, const char* type)
     {
-        juce::ValueTree nt ("N");
-        nt.setProperty ("p", n.pitch, nullptr);
-        nt.setProperty ("s", n.start, nullptr);
-        nt.setProperty ("l", n.length, nullptr);
-        nt.setProperty ("v", n.velocity, nullptr);
-        if (n.gate != 1.0f) nt.setProperty ("g", n.gate, nullptr);
-        v.appendChild (nt, nullptr);
-    }
+        for (auto& n : list)
+        {
+            juce::ValueTree nt (type);
+            nt.setProperty ("p", n.pitch, nullptr);
+            nt.setProperty ("s", n.start, nullptr);
+            nt.setProperty ("l", n.length, nullptr);
+            nt.setProperty ("v", n.velocity, nullptr);
+            if (n.gate != 1.0f) nt.setProperty ("g", n.gate, nullptr);
+            v.appendChild (nt, nullptr);
+        }
+    };
+    addNotes (notes, "N");
+    addNotes (bass, "B");   // bass track (1.4); older versions ignore it
     return v;
 }
 
@@ -100,7 +107,7 @@ Clip Clip::fromValueTree (const juce::ValueTree& v)
     c.sig.den = v.getProperty ("sigDen", 4);
     c.sig.num2 = v.getProperty ("sigNum2", 0);
     c.saga = juce::jlimit (0, 6, (int) v.getProperty ("saga", 0));
-    c.section = juce::jlimit (0, 8, (int) v.getProperty ("section", 1));
+    c.section = juce::jlimit (-1, 8, (int) v.getProperty ("section", 1));
     c.bpm = v.getProperty ("bpm", c.bpm);
     c.lengthBeats = v.getProperty ("length", c.lengthBeats);
     c.grid = v.getProperty ("grid", c.grid);
@@ -113,14 +120,15 @@ Clip Clip::fromValueTree (const juce::ValueTree& v)
     if (c.progression.empty()) c.progression.push_back (0);
     for (auto nt : v)
     {
-        if (! nt.hasType ("N")) continue;
+        const bool isBass = nt.hasType ("B");
+        if (! nt.hasType ("N") && ! isBass) continue;
         Note n;
         n.pitch = nt.getProperty ("p", 60);
         n.start = nt.getProperty ("s", 0.0);
         n.length = nt.getProperty ("l", 0.25);
         n.velocity = (float) (double) nt.getProperty ("v", 0.8);
         n.gate = (float) (double) nt.getProperty ("g", 1.0);
-        c.notes.push_back (n);
+        (isBass ? c.bass : c.notes).push_back (n);
     }
     c.sortNotes();
     return c;
@@ -282,8 +290,41 @@ bool writeMidiTracks (const std::vector<Clip>& clips, const juce::File& f)
 
 juce::String exportBaseName (const Clip& c)
 {
+    // "Key Scale BPM Section - Name": the song type (section) sits after the BPM, before the name.
+    static const char* sections[] = { "Intro", "Verse", "Pre-Chorus", "Chorus", "Bridge", "Breakdown",
+                                      "Build-Up", "Climax", "Ending" };   // = Generator::sectionNames()
+    const juce::String sec = c.section >= 0 && c.section < (int) std::size (sections) ? juce::String (" ") + sections[c.section] : juce::String();
     return Theory::keyNames()[juce::jlimit (0, 11, c.key)] + " " + juce::String (c.scale().name) + " "
-           + juce::String ((int) std::round (c.bpm)) + "bpm - " + c.name;
+           + juce::String ((int) std::round (c.bpm)) + "bpm" + sec + " - " + c.name;
+}
+
+Clip bassClip (const Clip& c)
+{
+    Clip b = c;
+    b.notes = c.bass;
+    b.bass.clear();
+    b.name = c.name + " Bass";
+    return b;
+}
+
+juce::File bassFileFor (const juce::File& melodyFile)
+{
+    return melodyFile.getSiblingFile (melodyFile.getFileNameWithoutExtension() + " Bass" + melodyFile.getFileExtension());
+}
+
+juce::Array<juce::File> writeMidiWithBass (const Clip& c, const juce::File& f)
+{
+    juce::Array<juce::File> files;
+    Clip melody = c;
+    melody.bass.clear();
+    if (! writeMidi (melody, f)) return files;
+    files.add (f);
+    if (! c.bass.empty())
+    {
+        auto bf = bassFileFor (f);
+        if (writeMidi (bassClip (c), bf)) files.add (bf);
+    }
+    return files;
 }
 
 juce::File writeTempMidiForDrag (const Clip& c)

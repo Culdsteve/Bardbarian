@@ -126,6 +126,8 @@ void conformTo (Clip& c, int key, int scaleIndex)
     c.scaleIndex = scaleIndex;
     for (auto& n : c.notes)
         n.pitch = juce::jlimit (0, 127, Theory::snapToScale (n.pitch + delta, key, c.scale()));
+    for (auto& n : c.bass)
+        n.pitch = juce::jlimit (0, 127, Theory::snapToScale (n.pitch + delta, key, c.scale()));
 }
 
 Clip chain (const std::vector<Clip>& clips, const std::vector<int>& repeats)
@@ -134,6 +136,8 @@ Clip chain (const std::vector<Clip>& clips, const std::vector<int>& repeats)
     if (clips.empty()) return out;
     out = clips.front();
     out.notes.clear();
+    out.bass.clear();
+    out.section = -1;  // a chained pattern spans several song sections
     double t = 0.0;
     juce::StringArray names;
     for (size_t i = 0; i < clips.size(); ++i)
@@ -144,6 +148,7 @@ Clip chain (const std::vector<Clip>& clips, const std::vector<int>& repeats)
         for (int r = 0; r < reps; ++r)
         {
             for (auto n : c.notes) { n.start += t; n.selected = false; out.notes.push_back (n); }
+            for (auto n : c.bass)  { n.start += t; n.selected = false; out.bass.push_back (n); }
             t += c.lengthBeats;
         }
         names.addIfNotAlreadyThere (c.name);
@@ -202,5 +207,45 @@ void transposeForExport (Clip& c, int key, int octaves)
     delta += 12 * juce::jlimit (-4, 4, octaves);
     if (delta == 0) return;
     for (auto& n : c.notes) n.pitch = juce::jlimit (0, 127, n.pitch + delta);
+    for (auto& n : c.bass)  n.pitch = juce::jlimit (0, 127, n.pitch + delta);
+}
+
+juce::StringArray noteLengthNames()
+{
+    return { "Free", "1/1", "1/2", "1/4.", "1/4", "1/4 T", "1/8.", "1/8", "1/8 T", "1/16", "1/16 T", "1/32", "Legato" };
+}
+
+double noteLengthBeats (int index)
+{
+    static const double beats[] = { 0.0, 4.0, 2.0, 1.5, 1.0, 2.0 / 3.0, 0.75, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125, -1.0 };
+    return index >= 0 && index < (int) std::size (beats) ? beats[index] : 0.0;
+}
+
+static void setLengths (std::vector<Note>& notes, double len, double clipLen)
+{
+    if (notes.empty()) return;
+    std::stable_sort (notes.begin(), notes.end(), [] (const Note& a, const Note& b) { return a.start < b.start; });
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        auto& n = notes[i];
+        double l = len;
+        if (len < 0)   // legato: until the next onset (chord notes share the next onset), the last one to the clip end
+        {
+            double next = clipLen;
+            for (size_t j = i + 1; j < notes.size(); ++j)
+                if (notes[j].start > n.start + 1.0e-6) { next = notes[j].start; break; }
+            l = next - n.start;
+        }
+        n.length = juce::jlimit (1.0 / 64.0, juce::jmax (1.0 / 64.0, clipLen - n.start), l);
+    }
+}
+
+void setNoteLength (Clip& c, int index, bool includeBass)
+{
+    const double len = noteLengthBeats (index);
+    if (len == 0.0) return;   // Free: keep the lengths as they are
+    setLengths (c.notes, len, c.lengthBeats);
+    if (includeBass) setLengths (c.bass, len, c.lengthBeats);
+    c.sortNotes();
 }
 } // namespace arp::Transforms

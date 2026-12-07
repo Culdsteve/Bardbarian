@@ -408,9 +408,10 @@ void MidiDragZone::mouseDrag (const juce::MouseEvent& e)
 {
     if (dragging || e.getDistanceFromDragStart() < 6 || ! makeFile) return;
     dragging = true;
-    auto f = makeFile();
-    if (f.existsAsFile())
-        juce::DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this, [this] { dragging = false; });
+    auto files = makeFile();
+    if (! files.isEmpty())
+        juce::DragAndDropContainer::performExternalDragDropOfFiles (files, false, this, [this] { dragging = false; });
+    else dragging = false;
 }
 
 void drawSection (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& title, const Theme& t)

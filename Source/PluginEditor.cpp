@@ -79,6 +79,8 @@ public:
         redoBtn.onClick = [this] { proc.redo(); };
 
         presetsBtn.onClick = [this] { showPresetsMenu(); };
+        templatesBtn.setTooltip ("Generator templates: save / load every current setting, including the locks (no notes)");
+        templatesBtn.onClick = [this] { showTemplatesMenu(); };
         for (auto& t : Themes::all()) themeBox.addItem (t.name, themeBox.getNumItems() + 1);
         themeBox.setTooltip ("Colour theme");
         themeBox.onChange = [this] { editor.applyTheme (themeBox.getText()); };
@@ -98,7 +100,7 @@ public:
         exportMp3Btn.onClick = [this] { exportAudio ("mp3"); };
         exportWavBtn.onClick = [this] { exportAudio ("wav"); };
         dragZone.makeFile = [this] { return proc.writeTempMidiForDrag(); };
-        dragZone.setTooltip ("Drag the clip into your DAW as a MIDI file");
+        dragZone.setTooltip ("Drag the clip into your DAW as a MIDI file (with a second \"... Bass\" file when Bass is on)");
 
         // ---------------- generator row
         sagaBox.addItemList (Generator::sagaNames(), 1);
@@ -196,6 +198,17 @@ public:
         soundBtn.attach (proc.apvts, IDs::sound);
         soundBtn.setTooltip ("Sound: instruments on/off (turn off to use MIDI out only)");
         fxBtn.setTooltip ("Effects on/off");
+        bassBtn.setClickingTogglesState (true);
+        bassBtn.getProperties().set ("bass", true);
+        bassBtn.setTooltip ("Bass: adds a bass line that follows the chord progression and the rhythm of the sequence.\n"
+                            "Drawn in its own colour. While on, every new clip gets a matching bass. MIDI export writes\n"
+                            "a second file with \"Bass\" after the name.");
+        bassBtn.onClick = [this]
+        {
+            proc.setBassOn (bassBtn.getToggleState());
+            roll.zoomToFit();
+            status (bassBtn.getToggleState() ? "Bass added (" + juce::String ((int) proc.getClip().bass.size()) + " notes)" : "Bass removed");
+        };
 
         auto transform = [this] (juce::TextButton& b, const juce::String& tip, std::function<void (Clip&)> fn)
         {
@@ -274,6 +287,18 @@ public:
         progBox.setEditableText (true);
         progBox.addItemList (Theory::progressionPresets(), 1);
         progBox.setTooltip ("Chord progression in roman numerals (e.g. i VI III VII). Click a chord in the lane above the notes to edit one bar.");
+        {
+            const auto names = Transforms::noteLengthNames();
+            for (int i = 0; i < names.size(); ++i) noteLenBox.addItem (i == 0 ? juce::String ("Length: Free") : "Length: " + names[i], i + 1);
+        }
+        noteLenBox.setTooltip ("Note length: sets every note in the sequencer (and the bass) to this length.\n"
+                               "Free keeps the generated lengths. Legato holds each note until the next one.");
+        noteLenBox.onChange = [this]
+        {
+            if (syncing || noteLenBox.getSelectedId() <= 0) return;
+            proc.setNoteLength (noteLenBox.getSelectedId() - 1);
+            status (noteLenBox.getSelectedId() == 1 ? "Note length: Free (generated lengths)" : "All notes set to " + noteLenBox.getText().fromFirstOccurrenceOf (": ", false, false));
+        };
         bpmSlider.setSliderStyle (juce::Slider::IncDecButtons);
         bpmSlider.setRange (30, 240, 1);
         bpmSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 46, 24);
@@ -341,6 +366,8 @@ public:
         bindLock (sigLock, "sig");
         bindLock (bpmLock, "bpm");
         bindLock (progLock, "progression");
+        bindLock (noteLenLock, "noteLength");
+        noteLenLock.setTooltip ("Lock the note length from the dice");
         bindLock (instLock, "instrument");
         instLock.setTooltip ("Lock the instrument preset from the dice");
 
@@ -368,15 +395,15 @@ public:
         keyboard.setWantsKeyboardFocus (false);
 
         for (auto* c : std::initializer_list<juce::Component*> {
-                 &renameBtn, &undoBtn, &redoBtn, &presetsBtn, &themeBox, &zoomBox, &maxBtn, &panicBtn,
+                 &renameBtn, &undoBtn, &redoBtn, &presetsBtn, &templatesBtn, &themeBox, &zoomBox, &maxBtn, &panicBtn,
                  &exportMidiBtn, &dragZone, &exportMp3Btn, &exportWavBtn,
                  &sagaBox, &sagaLock, &sectionBox, &sectionLock, &modeBox, &modeLock, &styleBox, &styleLock, &density, &range, &speed, &length, &rest, &loopEnd, &dice, &newBtn, &variationBtn,
                  &chordBtn, &chordTypeBox, &chordLock, &loopBtn, &singleBtn, &hostSyncBtn, &instLock, &meter,
                  &restartBtn, &strumTypeBox, &strumKnob, &strumVaryKnob, &octaveKnob, &clearAllBtn, &importBtn, &recLoopBtn, &overdubBtn,
-                 &playBtn, &stopBtn, &recBtn, &soundBtn, &fxBtn, &quantizeBtn, &humanizeBtn, &lengthsBtn, &slideBtn, &scatterBtn,
+                 &playBtn, &stopBtn, &recBtn, &soundBtn, &fxBtn, &bassBtn, &quantizeBtn, &humanizeBtn, &lengthsBtn, &slideBtn, &scatterBtn,
                  &leftBtn, &rightBtn, &upBtn, &downBtn, &toolSelect, &toolDraw, &toolPaint, &toolErase,
                  &selectAllBtn, &selectNoneBtn, &deleteBtn, &dupBtn, &snapBox, &fitBtn, &octUpBtn, &octDownBtn,
-                 &noteInfo, &keyBox, &keyLock, &scaleBox, &scaleLock, &sigBox, &sigLock, &bpmSlider, &bpmLock, &progBox, &progLock,
+                 &noteInfo, &keyBox, &keyLock, &scaleBox, &scaleLock, &sigBox, &sigLock, &bpmSlider, &bpmLock, &progBox, &progLock, &noteLenBox, &noteLenLock,
                  &recQuantize, &roll, &tabs, &statusLabel, &keyboard })
             addAndMakeVisible (c);
 
@@ -437,6 +464,7 @@ public:
         zoomBox.setBounds (right.removeFromRight (74).reduced (3, 12));
         themeBox.setBounds (right.removeFromRight (140).reduced (3, 12));
         presetsBtn.setBounds (right.removeFromRight (84).reduced (3, 10));
+        templatesBtn.setBounds (right.removeFromRight (96).reduced (3, 10));
         right.removeFromRight (6);
         redoBtn.setBounds (right.removeFromRight (44).reduced (2, 7));
         undoBtn.setBounds (right.removeFromRight (44).reduced (2, 7));
@@ -508,7 +536,7 @@ public:
             auto put = [&a] (juce::Component& c, int w) { c.setBounds (a.removeFromLeft (w).reduced (2, 0)); };
             auto gap = [&a] (int w) { a.removeFromLeft (w); };
             put (playBtn, 42); put (stopBtn, 42); put (recBtn, 42); gap (6);
-            put (soundBtn, 42); put (fxBtn, 42); gap (10);
+            put (soundBtn, 42); put (fxBtn, 42); put (bassBtn, 56); gap (10);
             put (quantizeBtn, 74); put (humanizeBtn, 80); put (lengthsBtn, 66); put (slideBtn, 52); put (scatterBtn, 64); gap (6);
             put (leftBtn, 32); put (rightBtn, 32); put (upBtn, 32); put (downBtn, 32); gap (4);
             put (octUpBtn, 34); put (octDownBtn, 34); gap (10);
@@ -525,19 +553,20 @@ public:
             noteInfo.setBounds (a.removeFromLeft (120));
             auto put = [&a] (juce::Component& c, int w) { c.setBounds (a.removeFromLeft (w).reduced (2, 2)); };
             put (keyBox, 62); put (keyLock, 22);
-            put (scaleBox, 170); put (scaleLock, 22);
-            a.removeFromLeft (8);
-            put (sigBox, 120); put (sigLock, 22);
+            put (scaleBox, 150); put (scaleLock, 22);
+            a.removeFromLeft (4);
+            put (sigBox, 96); put (sigLock, 22);
             put (bpmSlider, 118); put (bpmLock, 22);
-            put (progBox, 170); put (progLock, 22);
+            put (progBox, 150); put (progLock, 22);
+            put (noteLenBox, 112); put (noteLenLock, 22);
             a.removeFromLeft (6);
-            put (recQuantize, 104); put (recLoopBtn, 82); put (overdubBtn, 80);
-            a.removeFromLeft (10);
+            put (recQuantize, 100); put (recLoopBtn, 80); put (overdubBtn, 78);
+            a.removeFromLeft (6);
             exportWavBtn.setBounds (a.removeFromRight (56).reduced (2, 1));
             exportMp3Btn.setBounds (a.removeFromRight (56).reduced (2, 1));
             exportMidiBtn.setBounds (a.removeFromRight (56).reduced (2, 1));
             dragZone.setBounds (a.removeFromRight (100).reduced (2, 0));
-            importBtn.setBounds (a.removeFromRight (96).reduced (2, 1));
+            importBtn.setBounds (a.removeFromRight (juce::jmin (96, a.getWidth())).reduced (2, 1));
         }
         r.removeFromTop (4);
 
@@ -572,6 +601,9 @@ public:
         sigBox.setSelectedId (sigIdx + 1, juce::dontSendNotification);
         bpmSlider.setValue (c.bpm, juce::dontSendNotification);
         progBox.setText (Theory::progressionToText (c.progression, c.scale()), juce::dontSendNotification);
+        noteLenBox.setSelectedId (proc.getNoteLength() + 1, juce::dontSendNotification);
+        bassBtn.setToggleState (proc.isBassOn(), juce::dontSendNotification);
+        bassBtn.setColour (juce::TextButton::buttonOnColourId, Themes::bassColour (editor.getLnf().theme()));
         undoBtn.setEnabled (proc.canUndo());
         redoBtn.setEnabled (proc.canRedo());
         recBtn.setToggleState (proc.recording.load(), juce::dontSendNotification);
@@ -601,6 +633,7 @@ public:
         sigLock.setToggleState (proc.isLocked ("sig"), juce::dontSendNotification);
         bpmLock.setToggleState (proc.isLocked ("bpm"), juce::dontSendNotification);
         progLock.setToggleState (proc.isLocked ("progression"), juce::dontSendNotification);
+        noteLenLock.setToggleState (proc.isLocked ("noteLength"), juce::dontSendNotification);
         instLock.setToggleState (proc.isLocked ("instrument"), juce::dontSendNotification);
         syncing = false;
 
@@ -649,7 +682,10 @@ private:
     juce::Rectangle<int> logoArea, genArea, chordArea, toolArea, instLabelArea;
 
     juce::Label nameLabel;
-    juce::TextButton renameBtn { "Rename" }, presetsBtn { "Presets" };
+    juce::TextButton renameBtn { "Rename" }, presetsBtn { "Presets" }, templatesBtn { "Templates" };
+    juce::TextButton bassBtn { "Bass" };
+    juce::ComboBox noteLenBox;
+    LockButton noteLenLock;
     IconButton maxBtn { IconButton::Square, "Maximize" }, panicBtn { IconButton::Skull, "Panic", true };
     UndoRedoButton undoBtn { false, "Undo (Ctrl+Z)" }, redoBtn { true, "Redo (Ctrl+Y)" };
     juce::ComboBox themeBox, zoomBox;
@@ -766,6 +802,7 @@ private:
     void exportMidi()
     {
         auto def = exportFolder().getChildFile (ClipIO::safeFileName (proc.exportBaseName()) + ".mid");
+        if (! proc.getClip().bass.empty()) ClipIO::bassFileFor (def).deleteFile();
         chooser = std::make_unique<juce::FileChooser> ("Export MIDI", def, "*.mid");
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
             [this] (const juce::FileChooser& fc)
@@ -773,7 +810,10 @@ private:
                 auto f = fc.getResult();
                 if (f == juce::File()) return;
                 f = f.withFileExtension ("mid");
-                status (proc.exportMidi (f) ? "Exported " + f.getFileName() : "MIDI export failed");
+                const bool ok = proc.exportMidi (f);
+                const auto bf = ClipIO::bassFileFor (f);
+                status (! ok ? juce::String ("MIDI export failed")
+                             : "Exported " + f.getFileName() + (proc.getClip().bass.empty() ? juce::String() : " + " + bf.getFileName()));
             });
     }
 
@@ -792,6 +832,52 @@ private:
                 const bool ok = proc.exportAudio (f, loop ? 2 : 1, 5.0);
                 status (ok ? "Exported " + f.getFileName() : "Audio export failed");
             });
+    }
+
+    void showTemplatesMenu()
+    {
+        const auto dir = BardbarianProcessor::generatorTemplateDir();
+        const auto ext = BardbarianProcessor::generatorTemplateExt();
+        juce::PopupMenu m;
+        m.addItem (1, "Save generator template...");
+        m.addItem (2, "Load template file...");
+        m.addItem (3, "Open template folder");
+        juce::PopupMenu list;
+        auto files = dir.findChildFiles (juce::File::findFiles, false, "*" + ext);
+        files.sort();
+        for (int i = 0; i < files.size(); ++i) list.addItem (100 + i, files[i].getFileNameWithoutExtension());
+        m.addSeparator();
+        m.addSubMenu ("Load template", list, files.size() > 0);
+        auto loaded = [this] (const juce::File& f)
+        {
+            if (proc.loadGeneratorTemplate (f)) { syncFromProcessor(); status ("Loaded template " + f.getFileNameWithoutExtension() + " (Undo restores the clip)"); }
+            else status ("Could not load " + f.getFileName());
+        };
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&templatesBtn), [this, files, dir, ext, loaded] (int r)
+        {
+            if (r == 1)
+            {
+                chooser = std::make_unique<juce::FileChooser> ("Save generator template",
+                    dir.getChildFile (ClipIO::safeFileName (proc.getClip().name) + " Template" + ext), "*" + ext);
+                chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                    [this, ext] (const juce::FileChooser& fc)
+                    {
+                        auto f = fc.getResult();
+                        if (f == juce::File()) return;
+                        f = f.withFileExtension (ext);
+                        status (proc.saveGeneratorTemplate (f) ? "Saved template " + f.getFileNameWithoutExtension() + " (settings + locks)"
+                                                               : juce::String ("Template save failed"));
+                    });
+            }
+            else if (r == 2)
+            {
+                chooser = std::make_unique<juce::FileChooser> ("Load generator template", dir, "*" + ext);
+                chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                    [loaded] (const juce::FileChooser& fc) { auto f = fc.getResult(); if (f.existsAsFile()) loaded (f); });
+            }
+            else if (r == 3) dir.revealToUser();
+            else if (r >= 100 && r - 100 < files.size()) loaded (files[r - 100]);
+        });
     }
 
     void showPresetsMenu()
@@ -870,13 +956,14 @@ BardbarianEditor::BardbarianEditor (BardbarianProcessor& p) : AudioProcessorEdit
     setSize ((int) (baseW * s), (int) (baseH * s));
     view->firstLayoutDone();
 
-    // Developer hook used to produce the README screenshots: BARD_SNAPSHOT=out.png [BARD_THEME=name] [BARD_TAB=n]
+    // Developer hook used to produce the README screenshots: BARD_SNAPSHOT=out.png [BARD_THEME=name] [BARD_TAB=n] [BARD_BASS=1]
     const auto snap = juce::SystemStats::getEnvironmentVariable ("BARD_SNAPSHOT", {});
     if (snap.isNotEmpty())
     {
         const auto themeEnv = juce::SystemStats::getEnvironmentVariable ("BARD_THEME", {});
         if (themeEnv.isNotEmpty()) applyTheme (themeEnv);
         view->selectTab (juce::SystemStats::getEnvironmentVariable ("BARD_TAB", "0").getIntValue());
+        if (juce::SystemStats::getEnvironmentVariable ("BARD_BASS", {}).isNotEmpty()) { proc.setBassOn (true); view->firstLayoutDone(); }
         juce::Timer::callAfterDelay (2500, [this, snap]
         {
             proc.uiScale = 1.0f;          // the view is captured at 100 %

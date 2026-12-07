@@ -41,7 +41,8 @@ struct Clip
     GenMode mode = GenMode::Arp;
     int style = 0;
     int saga = 0;             // Bardbarian music style (Forge March, Wheel of Toil, ...)
-    int section = 1;          // song section the notes were shaped for (Intro, Verse, Chorus ...)
+    int section = 1;          // song section the notes were shaped for (Intro, Verse, Chorus ...); -1 = none (a chained pattern)
+    std::vector<Note> bass;   // separate bass track (empty = no bass)
 
     const ScaleDef& scale() const;
     int rootMidi() const { return (rootOctave + 1) * 12 + key; }
@@ -74,6 +75,11 @@ namespace ClipIO
     bool writeMidiTracks (const std::vector<Clip>&, const juce::File&);
     /** "D Lydian 90bpm - Name": key, scale and tempo in front of the clip name. */
     juce::String exportBaseName (const Clip&);
+    /** The bass track as its own clip (name + " Bass"), or an empty clip when there is no bass. */
+    Clip bassClip (const Clip&);
+    /** Writes `f` (melody) and, when the clip has a bass, "<name> Bass.mid" next to it. Returns the files written. */
+    juce::Array<juce::File> writeMidiWithBass (const Clip&, const juce::File& f);
+    juce::File bassFileFor (const juce::File& melodyFile);
     juce::File writeTempMidiForDrag (const Clip&);
 }
 } // namespace arp

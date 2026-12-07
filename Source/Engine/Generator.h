@@ -60,6 +60,10 @@ namespace Generator
 
     int rangeOctaves (float range);
 
+    /** A bass line that matches the clip: the chord root on every bar's downbeat, plus root / fifth / octave
+        on the beats where the melody has an onset. Kept under the melody. Deterministic. */
+    std::vector<Note> makeBass (const Clip&);
+
     /** Remove notes at random (0..1). Seeded: a higher amount removes a superset of the notes. */
     void applyRests (Clip&, float amount, juce::int64 seed);
     /** Delete notes that start in the last `beats` of the clip so FX tails can ring out. */

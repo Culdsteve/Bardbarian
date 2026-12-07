@@ -92,7 +92,7 @@ private:
 class MidiDragZone : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    std::function<juce::File()> makeFile;
+    std::function<juce::StringArray()> makeFile;   // full paths (the melody, plus the bass file when there is one)
     void paint (juce::Graphics&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override { dragging = false; }

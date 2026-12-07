@@ -1,12 +1,21 @@
-# Bardbarian 3.1
+# Bardbarian 3.2
 
 **Epic barbarian arp & motif generator.** Bardbarian 3 is a Windows VST3 instrument and standalone app, and the *Arpventcha Bardbarian edition*. It has Arpventcha's whole workflow: generator with song sections, piano roll, chord-play, recording, a playable Patterns chain, VST3 hosting, Mixer and Batch export. All of it now drives Bardbarian's sample-free orchestra: **thunderous brass and horn sections, timpani, strings and choir** for epic and battle music.
 
-### ⬇️ [Download for Windows (installer)](https://github.com/Culdsteve/Bardbarian/releases/download/v3.1.0/Bardbarian-3.1.0-Windows-x64-Setup-unsigned.exe) · [portable zip](https://github.com/Culdsteve/Bardbarian/releases/download/v3.1.0/Bardbarian-3.1.0-Windows-x64-Portable.zip) · [all downloads](https://github.com/Culdsteve/Bardbarian/releases/tag/v3.1.0)
+### ⬇️ [Download for Windows (installer)](https://github.com/Culdsteve/Bardbarian/releases/download/v3.2.0/Bardbarian-3.2.0-Windows-x64-Setup-unsigned.exe) · [portable zip](https://github.com/Culdsteve/Bardbarian/releases/download/v3.2.0/Bardbarian-3.2.0-Windows-x64-Portable.zip) · [all downloads](https://github.com/Culdsteve/Bardbarian/releases/tag/v3.2.0)
 
-The installer puts `Bardbarian.vst3` in `C:\Program Files\Common Files\VST3\` and adds the standalone app to the Start menu. It is not code-signed, so if SmartScreen warns, choose *More info → Run anyway*. The 3.1 update prompt is in [PROMPT.md](PROMPT.md) (3.0: [docs/PROMPT-3.0.md](docs/PROMPT-3.0.md)), and quick-start notes are in [packaging/README-Windows.txt](packaging/README-Windows.txt).
+The installer puts `Bardbarian.vst3` in `C:\Program Files\Common Files\VST3\` and adds the standalone app to the Start menu. It is not code-signed, so if SmartScreen warns, choose *More info → Run anyway*. The 3.2 update prompt is in [PROMPT.md](PROMPT.md) (3.1: [docs/PROMPT-3.1.md](docs/PROMPT-3.1.md), 3.0: [docs/PROMPT-3.0.md](docs/PROMPT-3.0.md)), and quick-start notes are in [packaging/README-Windows.txt](packaging/README-Windows.txt).
 
-![Bardbarian 3.1, Bronze Age theme](docs/img/tab0.png)
+![Bardbarian 3.2, Bronze Age theme](docs/img/tab0.png)
+
+## What's new in 3.2
+
+- **Bass.** A **Bass** button in the toolbar, between **FX** and **Quantize**, adds a bass line that matches the sequence: the chord root (from the progression lane) on every bar's downbeat, plus root / fifth / octave on the beats where the figure plays, kept under it. Bass notes are drawn in **their own colour**. While Bass is on, every new clip gets a fresh matching bass; switching it off removes it (both undoable). The bass plays through the orchestra / hosted VST3, FX and Mixer, but is never chorded, strummed or recorded.
+- **Separate bass MIDI file.** When the clip has a bass, MIDI export (button, drag-to-DAW, chain and Batch) writes **two files**: the figure, and the bass with **Bass** after the name, e.g. `G Natural Minor 128bpm Intro - Forge of the Hammered Iron Steppe Bass.mid`. MP3 / WAV include the bass.
+- **Song type in file names.** The section (Intro, Verse, Pre-Chorus, Chorus, Bridge, Breakdown, Build-Up, Climax, Ending) goes after the BPM and right before the name: `G Natural Minor 128bpm Ending - Name.mid`. A chained pattern has no single section, so it has none in its name.
+- **Generator templates.** A **Templates** button in the top bar saves the current app settings **including every lock** (all knobs, performance, orchestra, FX and Mixer parameters, saga, mode / style / section, key, scale, metre, BPM, progression, note length, Bass on/off, export key / octave) to `Documents/Bardbarian/Generator Templates/*.bardgen`, and loads them back. No notes are stored; loading regenerates the clip with the template's settings (undoable).
+- **Note length.** A **Length** dropdown with a lock next to the chord progression: Free, 1/1, 1/2, 1/4., 1/4, 1/4 T, 1/8., 1/8, 1/8 T, 1/16, 1/16 T, 1/32, Legato. It sets every note in the sequencer (and the bass) to that length and keeps applying to new clips. The dice rolls it unless it is locked.
+- The rendered MP3 demos were removed from the repository to save space. The demo MIDI files stay.
 
 ## What's new in 3.1
 
