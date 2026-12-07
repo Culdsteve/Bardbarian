@@ -12,7 +12,7 @@ New in 3.1:
 | `Bardbarian-3.1.0-Windows-x64-Setup*.exe` | **Windows installer:** VST3, standalone app, demo MP3 + MIDI |
 | `Bardbarian-3.1.0-Windows-x64-Portable.zip` | Windows without an installer: copy `Bardbarian.vst3` to `C:\Program Files\Common Files\VST3\` |
 | `Bardbarian-3.1.0-Linux-x64.tar.gz` | Linux: VST3, standalone app, demos, `install.sh` |
-| `01`–`13` `*.mp3` / `*.mid` | Demo song sections and a chained pattern |
+| `01`–`13` `*.mid` | Demo song sections and a chained pattern (MIDI) |
 | `SHA256SUMS.txt` | Checksums |
 
 Files ending in **`-unsigned`** were built without code-signing certificates. If SmartScreen warns, choose *More info → Run anyway*.

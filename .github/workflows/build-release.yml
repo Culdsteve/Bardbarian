@@ -63,7 +63,7 @@ jobs:
           mkdir -p "dist/$D/examples"
           cp -R "build/Bardbarian_artefacts/Release/VST3/Bardbarian.vst3" "dist/$D/"
           cp "build/Bardbarian_artefacts/Release/Standalone/Bardbarian" "dist/$D/"
-          cp docs/audio/*.mid docs/audio/*.mp3 "dist/$D/examples/"
+          cp docs/audio/*.mid "dist/$D/examples/"
           cp README.md PROMPT.md LICENSE "dist/$D/"
           cp packaging/linux/install.sh "dist/$D/"
           chmod +x "dist/$D/install.sh"
@@ -92,7 +92,7 @@ jobs:
           mkdir -p "$S/examples"
           cp -R "build/Bardbarian_artefacts/Release/VST3/Bardbarian.vst3" "$S/"
           cp "build/Bardbarian_artefacts/Release/Standalone/Bardbarian.exe" "$S/"
-          cp docs/audio/*.mid docs/audio/*.mp3 "$S/examples/"
+          cp docs/audio/*.mid "$S/examples/"
           cp README.md PROMPT.md packaging/README-Windows.txt "$S/"
           cp LICENSE "$S/LICENSE.txt"
       - name: Import code-signing certificate
@@ -187,7 +187,7 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           mkdir -p dist extras
-          cp docs/audio/*.mid docs/audio/*.mp3 README.md PROMPT.md extras/
+          cp docs/audio/*.mid README.md PROMPT.md extras/
           SUFFIX=""
           if [ "${{ steps.cert.outputs.signed }}" != "true" ]; then SUFFIX="-unsigned"; unset MACOS_DEV_ID_APP MACOS_DEV_ID_INSTALLER; fi
           bash packaging/macos/build_pkg.sh build/Bardbarian_artefacts/Release "$APP_VERSION" \
