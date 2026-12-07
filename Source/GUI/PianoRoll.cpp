@@ -212,6 +212,31 @@ void PianoRoll::paint (juce::Graphics& g)
             g.drawVerticalLine ((int) endX, (float) ga.getY(), (float) ga.getBottom());
         }
 
+        // ---------------- orchestral parts (display only, faint, one colour per section; drums as ticks)
+        if (c.hasParts())
+        {
+            const float clipLen = (float) c.lengthBeats;
+            for (int s = 0; s < (int) c.parts.size(); ++s)
+            {
+                const auto sc = Themes::sectionColour (t, s);
+                for (auto& n : c.parts[(size_t) s].notes)
+                {
+                    const double st = juce::jlimit (0.0, (double) clipLen, n.start);
+                    if (s == SecDrums)
+                    {
+                        const float x = beatToX (st), y = (float) ga.getBottom() - 6.0f - (float) ((n.inst == 4 ? 0 : 1) * 7);
+                        g.setColour (sc.withAlpha (0.25f + 0.5f * (float) n.velocity / 127.0f));
+                        g.fillRect (juce::Rectangle<float> (x, y, 2.0f, 5.0f));
+                        continue;
+                    }
+                    juce::Rectangle<float> r (beatToX (st), pitchToY (n.pitch) + rowH * 0.2f, (float) (n.length * ppb), rowH * 0.6f);
+                    if (! r.intersects (ga.toFloat())) continue;
+                    g.setColour (sc.withAlpha (0.16f + 0.22f * (float) n.velocity / 127.0f));
+                    g.fillRoundedRectangle (r, 1.5f);
+                }
+            }
+        }
+
         // ---------------- bass track (display only, its own colour)
         if (! c.bass.empty())
         {

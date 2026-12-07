@@ -1,12 +1,12 @@
-# Bardbarian 3.2: the update prompt
+# Bardbarian 3.3: the update prompt
 
-This is the prompt the **Bardbarian 3.2** update was built from. You can hand it to a developer or a coding agent as the spec. It builds on the 3.1 prompt ([docs/PROMPT-3.1.md](docs/PROMPT-3.1.md)) and the 3.0 prompt ([docs/PROMPT-3.0.md](docs/PROMPT-3.0.md)). The same update was applied to Arpventcha 1.4, which shares this code base. The code in this repository implements all of it.
+This is the prompt the **Bardbarian 3.3** update was built from. You can hand it to a developer or a coding agent as the spec. It builds on the 3.2 prompt ([docs/PROMPT-3.2.md](docs/PROMPT-3.2.md)), the 3.1 prompt ([docs/PROMPT-3.1.md](docs/PROMPT-3.1.md)) and the 3.0 prompt ([docs/PROMPT-3.0.md](docs/PROMPT-3.0.md)). The code in this repository implements all of it.
 
 ### ⬇️ Download
 
-- **Windows installer (VST3 + standalone):** [Bardbarian-3.2.0-Windows-x64-Setup-unsigned.exe](https://github.com/Culdsteve/Bardbarian/releases/download/v3.2.0/Bardbarian-3.2.0-Windows-x64-Setup-unsigned.exe)
-- **Windows portable zip (no installer):** [Bardbarian-3.2.0-Windows-x64-Portable.zip](https://github.com/Culdsteve/Bardbarian/releases/download/v3.2.0/Bardbarian-3.2.0-Windows-x64-Portable.zip)
-- **All downloads (Linux too):** [Release v3.2.0](https://github.com/Culdsteve/Bardbarian/releases/tag/v3.2.0)
+- **Windows installer (VST3 + standalone):** [Bardbarian-3.3.0-Windows-x64-Setup-unsigned.exe](https://github.com/Culdsteve/Bardbarian/releases/download/v3.3.0/Bardbarian-3.3.0-Windows-x64-Setup-unsigned.exe)
+- **Windows portable zip (no installer):** [Bardbarian-3.3.0-Windows-x64-Portable.zip](https://github.com/Culdsteve/Bardbarian/releases/download/v3.3.0/Bardbarian-3.3.0-Windows-x64-Portable.zip)
+- **All downloads (Linux too, plus the MP3 audio examples):** [Release v3.3.0](https://github.com/Culdsteve/Bardbarian/releases/tag/v3.3.0)
 
 The installer is not code-signed. If Windows SmartScreen warns about it, choose *More info → Run anyway*.
 
@@ -17,66 +17,116 @@ The installer is not code-signed. If Windows SmartScreen warns about it, choose 
 Same senior audio-software engineer (C++17, JUCE 8, VST3, MIDI, DSP). Keep every existing feature. The
 audio thread stays lock-free and allocation-free. The headless render tool keeps using the same engine.
 
-## 0. Repository clean-up
+## The request
 
-- Delete every rendered audio demo (`.mp3` / `.wav`) from the repositories to free up space. Keep the
-  demo MIDI files. Update READMEs, docs pages, release notes and CI steps that linked to or packaged the
-  audio so nothing points at a missing file.
+> Add the following features and provide audio examples. Include a download link when finished.
+>
+> Add a **Strings** button, a **Woodwinds** button, a **Brass** button, and a **Drums** button that adds
+> drums and/or percussion.
+>
+> Add **play styles**: an instrument play-style dropdown. It affects the MIDI that gets generated.
 
-## 1. Bass
+Bardbarian is a MIDI generator / processor. **It does not use keyswitches.** A play style is a
+*performance*: the notes, their lengths, overlaps and timing, and the continuous controller and
+pitch-bend data a player would add.
 
-- New **Bass** toggle button in the toolbar, **between FX and Quantize**.
-- ON: adds a bass line that matches the sequence: one bass note per chord bar on the downbeat (the
-  chord root from the progression lane, two octaves under the key root, kept in a bass register), plus
-  extra bass notes on the beats where the melody has an onset (root, fifth, octave, fifth…), each one
-  held until the next bass note. Velocity follows the melody in that bar. Deterministic.
-- While ON, every new clip (New, Variation, knobs, Dice, section change, progression change, MIDI
-  import, Batch) gets a fresh matching bass. OFF removes the bass. Both are undoable.
-- The bass is a **separate track** inside the clip (`Clip::bass`), saved with sessions, presets,
-  pattern library and chain. Key / scale changes, export key / octave and the pattern chain transform it
-  with the melody. Clear removes it too.
-- The sequencer draws bass notes in a **different colour** from the MIDI notes (hue-rotated theme
-  colour, labelled "BASS"); they are display-only and are not selected or edited by the note tools.
-- Playback: the bass plays through the same instrument / hosted VST3 / FX / Mixer, on MIDI channel 1,
-  but never chorded or strummed, and it is not captured by Record.
-- Exports: audio exports (MP3 / WAV, batch) contain the bass. **MIDI exports write two files** when a
-  bass exists: the melody file as before and a second file for the bass with the word **Bass** after the
-  name, e.g. `D Lydian 84bpm Intro - Name.mid` and `D Lydian 84bpm Intro - Name Bass.mid`. Drag-to-DAW
-  drags both files. Batch MIDI does the same.
+## 1. Orchestra sections (Strings, Woodwinds, Brass, Drums)
 
-## 2. Song type in export names
+- A new **ORCHESTRA** row under the info strip. Each section has a **toggle button** (drawn in its own
+  colour when on) and a **play-style dropdown** next to it. Picking a style also switches the section on.
+- A section that is on adds a **part** that follows the sequence: built from the clip's melody, its chord
+  progression (the chord lane) and its metre (the additive groups of 12/8+10/8, 7/8+9/8 …). It is
+  rebuilt whenever the clip changes (New, Variation, dice, knobs, edits, key / scale, import, Batch …),
+  and **deterministically**: the same clip and style always give the same part. Off removes it. Both are
+  undoable.
+- Instruments and MIDI channels (the melody and bass keep channel 1):
 
-- The export name gains the song type (the clip's **Section**: Intro, Verse, Pre-Chorus, Chorus,
-  Bridge, Breakdown, Build-Up, Climax, Ending) **after the BPM and right before the name**:
-  `Key Scale BPM Section - Name`, e.g. `G Natural Minor 128bpm Ending - Forge of the Hammered Iron Steppe`. The section is stored on the clip (`Clip::section`) so library / chain clips keep
-  theirs; a chained pattern has no single section.
+  | Section | Instruments | Channels |
+  |---|---|---|
+  | Strings | violins, low strings (celli / basses) | 2, 3 |
+  | Woodwinds | flute, oboe | 4, 5 |
+  | Brass | horns, trumpets, trombones, tuba | 6, 7, 8, 9 |
+  | Drums | orchestral percussion on General MIDI drum keys (gran cassa 36, snare 38/40, toms 41–48, cymbal 49, tam-tam 52), timpani | 10, 11 |
 
-## 3. Generator templates
+- The parts are stored on the clip (`Clip::parts`, one `SectionPart` per section: notes + controller /
+  pitch-bend events), saved with sessions, presets, the pattern library and chain. Generator templates
+  store which sections are on and their styles.
+- **Playback:** the parts play through Bardbarian's orchestra (also when a VST3 is hosted for the
+  melody), through FX and Mixer, and go to **MIDI out on their own channels**, so they can drive any synth
+  or sample library. Drums are never transposed; the other parts follow the held keys and the Octave knob.
+- **Exports:** MP3 / WAV (and Batch) contain the parts. **MIDI export writes one extra file per section**
+  next to the melody (and bass) file: `… - Name Strings.mid`, `… Woodwinds.mid`, `… Brass.mid`,
+  `… Drums.mid`. Each is a Type 1 file with a track per instrument on its channel, a GM program change,
+  the RPN pitch-bend range and every CC / pitch-bend event. Drag-to-DAW drags all of them; the pattern
+  chain and Batch do the same.
+- The piano roll shows the parts faintly in their section colours behind the notes (drums as ticks at
+  the bottom). They are display-only.
 
-- New **Templates** button in the top bar (next to Presets): **Save generator template…**, **Load
-  template ▸** (saved list), **Load template file…**, **Open template folder**.
-- A template saves the current app settings **including every lock**: all parameters (generator knobs,
-  performance, synth, FX, mixer), saga, generator mode / style / section, key, scale, time signature, BPM,
-  chord progression, grid, note length, Bass on/off, export key / octave, mixer and instrument preset
-  names. It does **not** store notes, the pattern library / chain or a hosted VST3.
-- Loading a template applies all of that (locks included) and regenerates the clip with the current
-  seed (undoable). Files: `Documents/Bardbarian/Generator Templates/*.bardgen`.
+## 2. Play styles: the performance data
 
-## 4. Note length
+General rules for every melodic part:
 
-- New **Note length** dropdown with a 🔒 lock in the info strip, right next to the chord-progression
-  dropdown: **Free** (as generated), 1/1, 1/2, 1/4., 1/4, 1/4 T, 1/8., 1/8, 1/8 T, 1/16, 1/16 T, 1/32,
-  **Legato** (each note lasts until the next one starts).
-- Choosing a value sets **every note in the sequencer** (melody and bass) to that length (clamped to the
-  clip end), undoable, and keeps applying to newly generated clips until set back to Free.
-- The Dice picks a random note length (Free half of the time) unless the lock is on; Batch "Dice each
-  file" too. Saved with the session and in templates.
+- **CC1 (dynamics / modulation) and CC11 (expression)** envelopes *per note and per phrase*: they peak
+  in the middle of the note or phrase and taper down before the note-off.
+- **CC2 (breath) or CC74 (brightness)** shaped in the **first 50–150 ms** of a note: the bow "bite",
+  the tonguing, the burst of air.
+- **14-bit pitch bend** for **vibrato** (it starts after a delay, fades in, and its rate and depth drift
+  slightly so it is irregular) and for **portamento** (a short bend ramp into a slurred note). Each part
+  sets the bend range with **RPN 0 = ±2 semitones** at its start.
+- **Legato:** the note-off of a slurred note comes **10–30 ms after the next note-on** (measured to the
+  real, humanised next onset).
+- **Staccato / spiccato:** notes last **15–30 %** of the step, with velocities of **95–120**.
+- **Breath and bow gaps:** **30–80 ms** silences every couple of bars (phrase edges) and after wide
+  leaps; repeated notes are re-bowed / re-tongued.
+- Controllers are sampled finely (every ~8 ms) and only changes are written.
 
-## 5. Docs & download
+Styles per section:
 
-- README, docs and release notes describe the four features; version bump to Bardbarian 3.2; Windows
-  download link in the README. The engine self-tests (render tool) cover: the
-  bass follows the chord roots, adds notes on melody onsets and stays under the melody; it plays once
-  per note, unchorded and unrecorded; bake keeps it separate; the bass MIDI file is written with the
-  "Bass" suffix; clip state, export octave and the pattern chain carry it; the section appears in the
-  export name; the note-length setter (1/4, Legato, Free).
+| Section | Play style | What it generates |
+|---|---|---|
+| Strings | **Arco Legato** | A voice-led violin counter-line (half-bar notes) and a low-strings root per bar. Legato overlaps, bow-change gaps at phrase edges and leaps, delayed irregular pitch-bend vibrato on held notes, portamento slides on slurs, smooth CC1 / CC11 arcs over two-bar phrases, CC74 bow bite on fresh strokes. |
+| Strings | **Spiccato** | Bouncing eighths on chord tones at 15–30 % length, velocities 95–120 (accents on the downbeat and the metric groups), a CC74 bite on every stroke. |
+| Strings | **Pizzicato** | Chords and bass plucks on the metric groups (plus offbeats where the melody plays): fixed **~50 ms** notes, **CC1 at zero** (no swells), and **±10 ms** micro-timing across the notes of each chord. |
+| Strings | **Tremolo** | 32nd-note bowed tremolo on chord tones with an fp-crescendo on CC1 into each bar. |
+| Woodwinds | **Legato Phrasing** | **Monophonic** lines: the flute on the melody (moved toward its sweet register), the oboe on an inner line. Legato overlaps, breath gaps every two bars and after leaps, fast CC2 rises and CC11 swells on sustained notes, vibrato, **velocity accents on upward leaps**. |
+| Woodwinds | **Staccato** | Re-tongued eighths at 25–35 % length with CC2 tonguing spikes; the oboe answers on the offbeats. |
+| Woodwinds | **Trills & Ornaments** | Trills, turns and grace notes on the long melody notes. |
+| Brass | **Fanfare** | Trumpets on the tune, horns on the third and fifth, trombone stabs and pedals, tuba on the root. |
+| Brass | **Legato Swells** | Chord pads with CC1 / CC11 swells and slurred voice leading; trumpets join on alternate bars. |
+| Brass | **Marcato Stabs** | Short stabs at velocity 112–127 with a CC1 snap, triplet pickups in the low brass. |
+| Drums | **Battle Groove** | Gran cassa, snare backbeats with ghost notes, taiko-style toms, timpani tuned to the root and fifth, a cymbal every four bars, tam-tam, timpani pickups into each phrase. |
+| Drums | **Rolls: Note Repeat** | Rolls as **note-repeat streams** (timpani ~55 ms, snare ~45 ms, cymbal ~70 ms apart) with a **crescendo velocity curve**. |
+| Drums | **Rolls: Held + CC1 Swell** | Rolls as **one held note with a CC1 swell** (CC1 at zero elsewhere). |
+
+Section-wide rules:
+
+- **Brass:** every note-on is **pushed 15–40 ms early** (trumpets least, tuba most), so the slow brass
+  attack lands on the beat; high velocities with a **steep CC1 ramp** to full right after the attack.
+- **Percussion:** a subtle **left / right hand velocity alternation** (±4) on every stream of hits;
+  ±3 ms human timing.
+- Notes pushed before the first downbeat play at the end of the previous pass when looping (and start at 0
+  on the first pass and in exports).
+
+## 3. The orchestra reads the performance
+
+Bardbarian's own orchestra plays the parts the way a sample library would read the data (performance
+mode, only for the parts, so the main instrument and the user's mod wheel behave as before):
+CC1 / CC11 dynamics, CC2 breath on the winds, CC74 brightness, pitch bend with the RPN range,
+**legato slurs** (an overlapping note glides without a new attack), **pizzicato** (strings whose CC1 is
+at zero when the note starts are plucked: a sharp attack and a free ring past the note-off), and **held
+drum rolls** (a drum note held longer than 120 ms while CC1 is up is re-struck as a roll with alternating
+hands, louder as CC1 rises).
+
+## 4. Docs, audio examples & download
+
+- README, release notes and this prompt describe the update; version bump to **Bardbarian 3.3**.
+- **Audio examples:** the render tool renders one MP3 per play style (13) plus two full-orchestra demos,
+  each with its melody MIDI and section MIDI files. The MP3s are published with the release (the
+  repository keeps only MIDI); `docs/audio/index.md` and the README link both.
+- The engine self-tests (render tool) cover: every style builds a part, deterministically, in MIDI range;
+  legato overlaps of 10–30 ms and 30–80 ms gaps; pitch-bend vibrato after RPN; CC1 arcs and CC74 bites;
+  spiccato lengths and velocities; pizzicato 50 ms / CC1 0 / chord spread; monophonic winds with breaths
+  and leap accents; brass pushed 15–40 ms; note-repeat crescendo and hand alternation; held roll + CC1;
+  the orchestra plucking at CC1 0 and rendering the rolls; bake / pattern chain / export octave / clip
+  state carrying the parts; the player putting each instrument on its own channel; the per-section MIDI
+  files.

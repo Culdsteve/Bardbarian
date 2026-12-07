@@ -1,4 +1,5 @@
 #include "Transforms.h"
+#include "Orchestrator.h"
 
 namespace arp::Transforms
 {
@@ -128,6 +129,7 @@ void conformTo (Clip& c, int key, int scaleIndex)
         n.pitch = juce::jlimit (0, 127, Theory::snapToScale (n.pitch + delta, key, c.scale()));
     for (auto& n : c.bass)
         n.pitch = juce::jlimit (0, 127, Theory::snapToScale (n.pitch + delta, key, c.scale()));
+    for (auto& part : c.parts) Orchestrator::transpose (part, delta, key, &c.scale());
 }
 
 Clip chain (const std::vector<Clip>& clips, const std::vector<int>& repeats)
@@ -137,6 +139,7 @@ Clip chain (const std::vector<Clip>& clips, const std::vector<int>& repeats)
     out = clips.front();
     out.notes.clear();
     out.bass.clear();
+    for (auto& part : out.parts) { part.notes.clear(); part.ctrls.clear(); }
     out.section = -1;  // a chained pattern spans several song sections
     double t = 0.0;
     juce::StringArray names;
@@ -149,6 +152,15 @@ Clip chain (const std::vector<Clip>& clips, const std::vector<int>& repeats)
         {
             for (auto n : c.notes) { n.start += t; n.selected = false; out.notes.push_back (n); }
             for (auto n : c.bass)  { n.start += t; n.selected = false; out.bass.push_back (n); }
+            // orchestral parts travel with their pattern (notes pushed before a later pattern's
+            // downbeat land at the end of the one before)
+            for (size_t s = 0; s < out.parts.size(); ++s)
+            {
+                auto& dst = out.parts[s];
+                for (auto n : c.parts[s].notes) { n.start += t; if (n.start >= 0.0 || t == 0.0) dst.notes.push_back (n); }
+                for (auto x : c.parts[s].ctrls) { x.beat += t; dst.ctrls.push_back (x); }
+                if (! c.parts[s].empty()) dst.style = c.parts[s].style;
+            }
             t += c.lengthBeats;
         }
         names.addIfNotAlreadyThere (c.name);
@@ -208,6 +220,7 @@ void transposeForExport (Clip& c, int key, int octaves)
     if (delta == 0) return;
     for (auto& n : c.notes) n.pitch = juce::jlimit (0, 127, n.pitch + delta);
     for (auto& n : c.bass)  n.pitch = juce::jlimit (0, 127, n.pitch + delta);
+    for (auto& part : c.parts) Orchestrator::transpose (part, delta);
 }
 
 juce::StringArray noteLengthNames()

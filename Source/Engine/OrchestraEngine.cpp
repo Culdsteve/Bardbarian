@@ -124,10 +124,18 @@ const float kVowels[5][3] = {
 struct ChannelState
 {
     float cc1 = 100.0f / 127.0f, cc7 = 100.0f / 127.0f, cc11 = 1.0f;
+    float cc2 = 1.0f, cc74 = 0.5f;     // breath (winds), brightness / timbre: neutral at their defaults
+    float bend = 0.0f;                 // semitones
+    float bendRange = 2.0f;            // RPN 0
+    int rpnMsb = 127, rpnLsb = 127;
     int vowel = 0;
     // smoothed
-    float sCc1 = cc1, sCc7 = cc7, sCc11 = cc11;
-    void resetControllers() { cc1 = 100.0f / 127.0f; cc7 = 100.0f / 127.0f; cc11 = 1.0f; vowel = 0; }
+    float sCc1 = cc1, sCc7 = cc7, sCc11 = cc11, sCc2 = cc2, sCc74 = cc74, sBend = 0.0f;
+    void resetControllers()
+    {
+        cc1 = 100.0f / 127.0f; cc7 = 100.0f / 127.0f; cc11 = 1.0f; cc2 = 1.0f; cc74 = 0.5f; bend = 0.0f;
+        rpnMsb = rpnLsb = 127; vowel = 0;
+    }
 };
 
 struct HybridVoice
@@ -154,6 +162,9 @@ struct HybridVoice
     float blatEnv = 0, scoopEnv = 0;
     float formant[3] {}, formantTarget[3] {};
     float dcL = 0, dcR = 0, dcInL = 0, dcInR = 0;
+    float glideCents = 0;      // legato: pitch moves from the previous note
+    bool pluck = false;        // strings with CC1 at zero: pizzicato (plucked, rings past the note-off)
+    float pluckCoef = 0, pluckBright = 0;
 };
 
 class HybridSection
@@ -162,6 +173,7 @@ public:
     void prepare (int presetIndex, float sampleRate, uint32_t seed)
     {
         pre = &kHybrid[presetIndex];
+        index = presetIndex;
         sr = sampleRate;
         rngSeed = seed;
         reset();
@@ -178,8 +190,28 @@ public:
     void setParams (const InstrumentParams& p) { params = p; }
     ChannelState& channel() { return ch; }
 
+    bool legato = false;   // performance mode: overlapping notes slur (no new attack); strings pluck at CC1 zero
+
     void noteOn (int note, int velocity)
     {
+        const bool isStrings = index == LowStrings || index == HighStrings;
+        if (legato && ! (isStrings && ch.cc1 < 6.0f / 127.0f))
+        {
+            HybridVoice* held = nullptr;
+            int count = 0;
+            for (auto& x : voices)
+                if (x.active && ! x.released && ! x.pluck) { held = &x; ++count; }
+            if (count == 1 && held->note != note && held->timeSec > 0.03f)
+            {
+                // slur: the sounding voice moves to the new pitch without a new attack
+                held->glideCents += (float) (held->note - note) * 100.0f;
+                held->note = note;
+                held->age = ++ageCounter;
+                held->vel01 = std::max (held->vel01 * 0.85f, velocity / 127.0f);
+                if (held->stage == 3) held->stage = 2;
+                return;
+            }
+        }
         HybridVoice* v = nullptr;
         for (auto& x : voices) if (x.active && x.note == note) { v = &x; break; }       // retrigger same pitch
         if (! v) for (auto& x : voices) if (! x.active) { v = &x; break; }
@@ -198,7 +230,7 @@ public:
             if (v.active && ! v.released && v.note == note)
             {
                 v.released = true;
-                v.stage = 3;
+                if (! v.pluck) v.stage = 3;   // a plucked string rings on
             }
     }
 
@@ -211,6 +243,7 @@ public:
     void render (float* L, float* R, int n)
     {
         const float ccSmooth = 1.0f - onePoleCoef (0.012f, sr);
+        const float bendSmooth = 1.0f - onePoleCoef (0.003f, sr);
         for (int i = 0; i < n; i += kCtrl)
         {
             const int len = std::min (kCtrl, n - i);
@@ -219,6 +252,9 @@ public:
                 ch.sCc1 += (ch.cc1 - ch.sCc1) * ccSmooth;
                 ch.sCc7 += (ch.cc7 - ch.sCc7) * ccSmooth;
                 ch.sCc11 += (ch.cc11 - ch.sCc11) * ccSmooth;
+                ch.sCc2 += (ch.cc2 - ch.sCc2) * ccSmooth;
+                ch.sCc74 += (ch.cc74 - ch.sCc74) * ccSmooth;
+                ch.sBend += (ch.bend - ch.sBend) * bendSmooth;
             }
             for (auto& v : voices)
                 if (v.active) renderVoice (v, L + i, R + i, len);
@@ -286,6 +322,18 @@ private:
         v.decayCoef = onePoleCoef ((v.marcato ? 0.6f : 1.0f) * pre->decayMs * 0.001f, sr);
         v.sustainLevel = pre->sustain * (v.marcato ? 0.72f : 1.0f);
         v.releaseCoef = onePoleCoef (pre->releaseMs * relMul * 0.001f, sr);
+        v.glideCents = 0.0f;
+        v.pluck = legato && (index == LowStrings || index == HighStrings) && ch.cc1 < 6.0f / 127.0f;
+        if (v.pluck)
+        {
+            // pizzicato: near-instant attack, then a free exponential ring (longer for low strings)
+            v.attackCoef = onePoleCoef (0.0015f, sr);
+            v.attackTarget = 1.3f;
+            const float ring = (index == LowStrings ? 1.6f : 0.9f) * relMul * (1.15f - 0.35f * (float) (note - 40) / 50.0f);
+            v.pluckCoef = onePoleCoef (std::max (0.08f, ring) / 6.9f, sr);
+            v.pluckBright = 1.0f;
+            v.env = 0.0f;
+        }
 
         if (v.marcato)
         {
@@ -312,7 +360,9 @@ private:
         const float brightOct = (params.brightness - 0.5f) * 2.4f;
         const float cc1Oct = (cc1 - 0.6f) * 2.2f;
         const float blatOct = p.blatCutoffOct * v.blatEnv;
-        float fc = noteHz * p.baseHarmonic * std::pow (2.0f, brightOct + cc1Oct + p.envToCutoffOct * (dyn - 0.7f) + blatOct);
+        const float cc74Oct = (ch.sCc74 - 0.5f) * 2.0f;
+        float fc = v.pluck ? noteHz * (1.6f + 14.0f * v.pluckBright * v.pluckBright) * std::pow (2.0f, brightOct + cc74Oct)
+                           : noteHz * p.baseHarmonic * std::pow (2.0f, brightOct + cc1Oct + cc74Oct + p.envToCutoffOct * (dyn - 0.7f) + blatOct);
         fc = clampf (fc, std::max (90.0f, noteHz * 1.05f), 16000.0f);
         for (int s = 0; s < 2; ++s)
         {
@@ -355,7 +405,14 @@ private:
         const float scoop = -p.scoopCents * v.scoopEnv;
         const float ensembleMul = std::pow (2.0f, (params.ensemble - 0.5f) * 2.6f);
 
-        const float loud = std::pow (ch.sCc11, 1.6f) * ch.sCc7 * ch.sCc7 * (0.65f + 0.35f * cc1);
+        const bool wind = index == Flute || index == Oboe;
+        float loud = std::pow (ch.sCc11, 1.6f) * ch.sCc7 * ch.sCc7 * (v.pluck ? 1.05f : (0.65f + 0.35f * cc1));
+        if (wind) loud *= 0.3f + 0.7f * ch.sCc2;   // CC2 = breath pressure
+        const float breathMul = (wind ? 0.35f + 0.9f * ch.sCc2 : 1.0f) * (v.pluck ? 0.05f : 1.0f);
+        // legato glide (about 25 ms) and channel pitch bend
+        v.glideCents *= onePoleCoef (0.025f, sr / (float) n);
+        if (std::abs (v.glideCents) < 0.05f) v.glideCents = 0.0f;
+        const float bendCents = ch.sBend * 100.0f + v.glideCents;
         const float levelGain = p.outputGain * v.velAmp * loud;
 
         float inc[HybridVoice::kMaxUnison];
@@ -364,7 +421,7 @@ private:
             v.driftPhase[u] += v.driftRate[u] * (float) n / sr;
             if (v.driftPhase[u] >= 1.0f) v.driftPhase[u] -= 1.0f;
             const float drift = p.driftCents * std::sin (kTwoPi * v.driftPhase[u]);
-            const float cents = (v.detune[u] + drift) * ensembleMul + vib + scoop;
+            const float cents = (v.detune[u] + drift) * ensembleMul + vib + scoop + bendCents;
             inc[u] = std::min (0.45f, noteHz * std::pow (2.0f, cents / 1200.0f) / sr);
         }
 
@@ -385,13 +442,17 @@ private:
             {
                 case 0:
                     v.env = v.attackTarget + (v.env - v.attackTarget) * v.attackCoef;
-                    if (v.env >= 1.0f) { v.env = 1.0f; v.stage = 1; }
+                    if (v.env >= 1.0f) { v.env = 1.0f; v.stage = v.pluck ? 4 : 1; }
                     break;
                 case 1:
                     v.env = v.sustainLevel + (v.env - v.sustainLevel) * v.decayCoef;
                     if (std::abs (v.env - v.sustainLevel) < 1e-4f) v.stage = 2;
                     break;
                 case 2: break;
+                case 4:   // plucked string: free ring
+                    v.env *= v.pluckCoef;
+                    if (v.env < 1e-4f) { v.active = false; return; }
+                    break;
                 default:
                     v.env *= v.releaseCoef;
                     if (v.env < 1e-4f) { v.active = false; return; }
@@ -418,7 +479,7 @@ private:
 
             // breath / bow + blat / consonant noise
             const float noise = rng.next();
-            const float breath = v.breathBp.bp (noise) * p.breath * (0.4f + v.env) * (0.5f + 0.5f * v.vel01);
+            const float breath = v.breathBp.bp (noise) * p.breath * breathMul * (0.4f + v.env) * (0.5f + 0.5f * v.vel01);
             const float blat = v.blatBp.bp (rng.next()) * p.blatNoise * v.blatEnv * v.blatEnv * 2.0f;
 
             float out[2] = { sumL + breath + blat, sumR + breath - blat * 0.5f };
@@ -444,10 +505,12 @@ private:
             v.scoopEnv *= scoopDecay;
             v.blatEnv *= blatDecay;
         }
+        if (v.pluck) v.pluckBright *= onePoleCoef (0.07f, sr / (float) n);
         v.timeSec += (float) n / sr;
     }
 
     const HybridPreset* pre = &kHybrid[0];
+    int index = 0;
     float sr = 48000.0f;
     uint32_t rngSeed = 1;
     Rng rng;
@@ -1349,6 +1412,10 @@ void OrchestraEngine::setGlobalParams (const GlobalParams& p) { impl->global = p
 const GlobalParams& OrchestraEngine::getGlobalParams() const { return impl->global; }
 void OrchestraEngine::setInstrumentMask (uint32_t mask) { impl->mask = mask; }
 void OrchestraEngine::setInputRouting (int r) { impl->routing = (r >= 0 && r < NumInstruments) ? r : -1; }
+void OrchestraEngine::setPerformanceMode (bool on)
+{
+    for (int i = 0; i < NumInstruments; ++i) impl->hybrid[i].legato = on;
+}
 int OrchestraEngine::getLatencySamples() const { return impl->limiter.latency(); }
 void OrchestraEngine::setLimiterBypassed (bool b) { impl->limiter.bypass = b; }
 
@@ -1379,12 +1446,22 @@ void OrchestraEngine::handleMidi (uint8_t status, uint8_t d1, uint8_t d2)
         if (! isModalInstrument (inst)) m.hybrid[inst].noteOff (d1);
         // drums ring freely; note-offs are ignored
     }
+    else if (type == 0xE0)
+    {
+        const int value = ((int) d2 << 7) | (int) d1;
+        cs.bend = (float) (value - 8192) / 8192.0f * cs.bendRange;
+    }
     else if (type == 0xB0)
     {
         const float v = d2 / 127.0f;
         switch (d1)
         {
             case 1: cs.cc1 = v; break;
+            case 2: cs.cc2 = v; break;
+            case 74: cs.cc74 = v; break;
+            case 101: cs.rpnMsb = d2; break;
+            case 100: cs.rpnLsb = d2; break;
+            case 6: if (cs.rpnMsb == 0 && cs.rpnLsb == 0) cs.bendRange = (float) std::min (24, (int) d2); break;
             case 7: cs.cc7 = v; break;
             case 11: cs.cc11 = v; break;
             case kVowelCC: cs.vowel = std::min (4, (int) d2); break;

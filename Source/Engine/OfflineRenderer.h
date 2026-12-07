@@ -2,6 +2,7 @@
 #include "ArpPlayer.h"
 #include "HybridSynth.h"
 #include "FxChain.h"
+#include "PartsSynth.h"
 
 namespace arp
 {
@@ -35,8 +36,15 @@ namespace OfflineRenderer
         (beats are real beats, speed already applied). Transport playback, no held keys. */
     Clip bake (const Clip&, ArpPlayer::Settings, int passes = 1, double sampleRate = 48000.0);
 
-    /** Dry render of an already-baked clip through the built-in synth (no performance processing). */
+    /** Dry render of an already-baked clip's melody + bass through the built-in synth (no performance processing). */
     juce::AudioBuffer<float> renderDry (const Clip& baked, const SynthParams&, double sampleRate, double tailSeconds);
+
+    /** Dry render of an already-baked clip's orchestral parts (strings, woodwinds, brass, drums) through
+        Bardbarian's orchestra, voiced with the synth's hall. Empty buffer when the clip has no parts. */
+    juce::AudioBuffer<float> renderPartsDry (const Clip& baked, const SynthParams&, double sampleRate, double tailSeconds);
+
+    /** The parts' orchestra voicing for a synth setting (hall preset, hall size / mix, level). */
+    void voiceParts (PartsSynth&, const SynthParams&);
 
     /** Sums parts (with per-part gain) and runs the FX chain + mixer over the mix, block by block. */
     juce::AudioBuffer<float> mixAndMaster (const std::vector<juce::AudioBuffer<float>>& parts, const std::vector<float>& gainsDb,

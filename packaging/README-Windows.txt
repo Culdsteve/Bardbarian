@@ -1,4 +1,4 @@
-BARDBARIAN 3.2 - epic barbarian arp & motif generator (Windows x64)
+BARDBARIAN 3.3 - epic barbarian arp & motif generator (Windows x64)
 ===================================================================
 Thunderous brass, horn sections, timpani, strings and choir for epic and
 battle music. Built-in hybrid orchestral engine, no samples needed.
@@ -32,6 +32,12 @@ QUICK START
      MIDI export then writes a second "... Bass.mid" file.
      LENGTH (next to the chord progression) sets every note to one length.
      TEMPLATES (top bar) saves / loads every setting, including the locks.
+     ORCHESTRA row: STRINGS, WOODWINDS, BRASS and DRUMS add parts that
+     follow the sequence; the dropdown next to each picks its play style
+     (Arco Legato, Spiccato, Pizzicato, Tremolo / Legato Phrasing,
+     Staccato, Trills / Fanfare, Swells, Marcato / Battle Groove, Rolls).
+     Each section plays on its own MIDI channels (2-11), and MIDI export
+     writes one extra file per section ("... Strings.mid" etc.).
   4. Hold a key on your MIDI keyboard: the arp/motif plays in that key.
      "PLAY ARP AS CHORD" + Power (5th) turns every note into brass stabs;
      Strum rolls them. OCTAVE shifts the part.

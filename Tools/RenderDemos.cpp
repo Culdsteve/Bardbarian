@@ -5,6 +5,9 @@
 #include "Engine/SynthPresets.h"
 #include "Engine/OfflineRenderer.h"
 #include "Engine/Mixer.h"
+#include "Engine/Orchestrator.h"
+
+#include <set>
 
 using namespace arp;
 
@@ -579,6 +582,291 @@ static int selfTest()
         check (f.notes == c.notes, "note length Free leaves the notes alone");
     }
 
+    // ---- 3.3 orchestra sections + play styles
+    {
+        Clip ctx; Generator::applySaga (ctx, 0);
+        ctx.bpm = 100;
+        GenParams g; g.seed = 4321; g.lengthBars = 4; g.density = 0.55f; g.section = (int) Generator::SectionChorus;
+        g.mode = Generator::sagaDefaults (0).mode; g.style = Generator::sagaDefaults (0).style;
+        auto c = Generator::generate (ctx, g);
+        c.bass = Generator::makeBass (c);
+        const double secPerBeat = 60.0 / c.bpm;
+        auto notesOf = [] (const SectionPart& p, int inst)
+        {
+            std::vector<PartNote> v;
+            for (auto& n : p.notes) if (n.inst == inst) v.push_back (n);
+            std::sort (v.begin(), v.end(), [] (const PartNote& a, const PartNote& b) { return a.start < b.start; });
+            return v;
+        };
+        auto ctrlsOf = [] (const SectionPart& p, int inst, int type, int number)
+        {
+            std::vector<PartCtrl> v;
+            for (auto& x : p.ctrls) if (x.inst == inst && x.type == type && (type == 1 || x.number == number)) v.push_back (x);
+            return v;
+        };
+
+        bool allStyles = true, deterministic = true, inRange = true;
+        for (int s = 0; s < NumOrchSections; ++s)
+            for (int st = 0; st < Orchestrator::styleNames (s).size(); ++st)
+            {
+                auto p = Orchestrator::makePart (c, s, st);
+                allStyles &= ! p.notes.empty() && p.style == st;
+                deterministic &= Orchestrator::makePart (c, s, st) == p;
+                for (auto& n : p.notes) inRange &= n.pitch >= 0 && n.pitch < 128 && n.velocity >= 1 && n.velocity <= 127 && n.length > 0
+                                                    && n.start > -0.1 && n.start < c.lengthBeats;
+                for (auto& x : p.ctrls) inRange &= x.value >= 0 && x.value <= (x.type == 1 ? 16383 : 127);
+            }
+        check (allStyles, "orchestra: all 13 play styles (4 sections) build a part");
+        check (deterministic, "orchestra: parts are deterministic (same clip + style = same part)");
+        check (inRange, "orchestra: notes, velocities and controller values are in MIDI range");
+        check (Orchestrator::makePart (Clip(), SecStrings, 0).empty(), "orchestra: an empty clip gives an empty part");
+        {
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            for (int s = 0; s < NumOrchSections; ++s) juce::ignoreUnused (Orchestrator::makePart (c, s, 0));
+            const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+            std::cout << "        all four sections built in " << ms << " ms\n";
+            check (ms < 60.0, "orchestra: rebuilding every section is fast enough to follow note edits live");
+        }
+
+        // strings, arco legato: note-off 10-30 ms after the next note-on; 30-80 ms bow-change gaps; vibrato + RPN
+        {
+            auto p = Orchestrator::makePart (c, SecStrings, 0);
+            auto vn = notesOf (p, bard::HighStrings);
+            int overlaps = 0, gaps = 0; bool okOverlap = true, okGap = true;
+            for (size_t i = 0; i + 1 < vn.size(); ++i)
+            {
+                const double d = (vn[i].start + vn[i].length - vn[i + 1].start) * secPerBeat * 1000.0;
+                if (d > 0.5) { ++overlaps; okOverlap &= d >= 9.5 && d <= 30.5; }
+                else if (d < -0.5 && d > -100.0) { ++gaps; okGap &= -d >= 29.5 && -d <= 80.5; }
+            }
+            check (overlaps >= 3 && okOverlap, "strings arco: legato overlaps, note-off 10-30 ms after the next note-on");
+            check (gaps >= 1 && okGap, "strings arco: 30-80 ms bow-change gaps at phrase edges / leaps");
+            auto bend = ctrlsOf (p, bard::HighStrings, 1, 0);
+            bool moves = false;
+            for (auto& x : bend) moves |= std::abs (x.value - 8192) > 100;
+            auto rpn = ctrlsOf (p, bard::HighStrings, 0, 101);
+            check (moves && ! rpn.empty() && rpn.front().beat == 0.0 && rpn.front().value == 0, "strings arco: 14-bit pitch-bend vibrato after RPN 0 bend range");
+            auto cc1 = ctrlsOf (p, bard::HighStrings, 0, 1), cc74 = ctrlsOf (p, bard::HighStrings, 0, 74);
+            int lo = 127, hi = 0;
+            for (auto& x : cc1) { lo = juce::jmin (lo, x.value); hi = juce::jmax (hi, x.value); }
+            check (cc1.size() > 20 && hi - lo > 25 && ! cc74.empty(), "strings arco: CC1 dynamic arcs + CC74 bow bite");
+        }
+        // spiccato: 15-30 % of the step, velocity 95-122
+        {
+            auto p = Orchestrator::makePart (c, SecStrings, 1);
+            bool ok = true;
+            for (auto& n : notesOf (p, bard::HighStrings)) ok &= n.length >= 0.5 * 0.149 && n.length <= 0.5 * 0.301 && n.velocity >= 91 && n.velocity <= 127;
+            check (ok, "strings spiccato: notes 15-30 % of the eighth, velocity 95-120");
+        }
+        // pizzicato: 50 ms, CC1 zero, chords spread +/-10 ms
+        {
+            auto p = Orchestrator::makePart (c, SecStrings, 2);
+            bool len = true, spread = false;
+            for (auto& n : p.notes) len &= std::abs (n.length * secPerBeat - 0.050) < 0.0015;
+            bool cc1Zero = true;
+            for (auto& x : ctrlsOf (p, bard::HighStrings, 0, 1)) cc1Zero &= x.value == 0;
+            auto vn = notesOf (p, bard::HighStrings);
+            for (size_t i = 0; i + 1 < vn.size(); ++i)
+            {
+                const double d = (vn[i + 1].start - vn[i].start) * secPerBeat * 1000.0;
+                spread |= d > 0.5 && d <= 20.5;
+            }
+            check (len && cc1Zero && spread, "strings pizzicato: 50 ms notes, CC1 at zero, chord notes spread by micro-timing");
+        }
+        // woodwinds: monophonic per instrument, breath gaps, accents on upward leaps, CC2 attacks
+        {
+            auto p = Orchestrator::makePart (c, SecWoodwinds, 0);
+            auto fl = notesOf (p, bard::Flute);
+            int breaths = 0; bool mono = true;
+            for (size_t i = 0; i + 1 < fl.size(); ++i)
+            {
+                const double d = (fl[i].start + fl[i].length - fl[i + 1].start) * secPerBeat * 1000.0;
+                mono &= d <= 30.5;   // at most a legato overlap: never two flute notes held together
+                if (-d >= 29.5 && -d <= 80.5) ++breaths;
+            }
+            check (mono && breaths >= 1, "woodwinds: monophonic lines with 30-80 ms breath gaps");
+            bool accent = false;
+            for (size_t i = 0; i + 1 < fl.size(); ++i)
+                if (fl[i + 1].pitch - fl[i].pitch >= 3 && fl[i + 1].velocity > fl[i].velocity + 6) accent = true;
+            check (accent, "woodwinds: velocity accents on upward leaps");
+            check (ctrlsOf (p, bard::Flute, 0, 2).size() > 10 && ctrlsOf (p, bard::Flute, 0, 11).size() > 10, "woodwinds: CC2 breath + CC11 swells");
+        }
+        // brass: pushed 15-40 ms early, steep CC1 to full, high velocities in Marcato
+        {
+            int good = 0, total = 0;
+            for (int st = 0; st < 3; ++st)
+                for (auto& n : Orchestrator::makePart (c, SecBrass, st).notes)
+                {
+                    double best = 1.0e9;
+                    for (double grid : { 0.25, 1.0 / 3.0 })
+                    {
+                        const double next = std::ceil (n.start / grid - 1.0e-9) * grid;
+                        best = juce::jmin (best, (next - n.start) * secPerBeat * 1000.0);
+                    }
+                    ++total;
+                    if (best >= 14.5 && best <= 40.5) ++good;
+                }
+            check (total > 0 && good >= total * 95 / 100, "brass: note-ons pushed 15-40 ms ahead of the beat");
+            auto m = Orchestrator::makePart (c, SecBrass, 2);
+            int hiVel = 0;
+            for (auto& n : m.notes) if (n.velocity >= 105) ++hiVel;
+            bool full = false;
+            for (auto& x : ctrlsOf (m, bard::Trumpets, 0, 1)) full |= x.value >= 120;
+            check (hiVel * 2 >= (int) m.notes.size() && full, "brass marcato: high velocities + CC1 ramps to full");
+        }
+        // drums: note-repeat rolls crescendo with alternating hands; held roll = one note + CC1 swell
+        {
+            auto p = Orchestrator::makePart (c, SecDrums, 1);
+            auto tim = notesOf (p, bard::Timpani);
+            size_t best = 0, bestAt = 0;
+            for (size_t i = 0; i < tim.size();)
+            {
+                size_t j = i + 1;
+                while (j < tim.size() && (tim[j].start - tim[j - 1].start) * secPerBeat < 0.08 && tim[j].pitch == tim[i].pitch) ++j;
+                if (j - i > best) { best = j - i; bestAt = i; }
+                i = j;
+            }
+            bool cresc = best >= 8 && tim[bestAt + best - 1].velocity > tim[bestAt].velocity + 15;
+            int alt = 0;
+            for (size_t k = bestAt + 2; k < bestAt + best; ++k)
+            {
+                const int d1 = tim[k - 1].velocity - tim[k - 2].velocity, d2 = tim[k].velocity - tim[k - 1].velocity;
+                if ((d1 > 0) != (d2 > 0)) ++alt;
+            }
+            check (cresc, "drums: note-repeat roll stream with a crescendo velocity curve");
+            check (best >= 8 && alt * 2 >= (int) best - 2, "drums: left / right hand velocity alternation");
+            auto h = Orchestrator::makePart (c, SecDrums, 2);
+            bool held = false;
+            for (auto& n : h.notes)
+                if (n.length > 0.5)
+                {
+                    int first = -1, last = -1;
+                    for (auto& x : ctrlsOf (h, n.inst, 0, 1))
+                        if (x.beat >= n.start - 1.0e-9 && x.beat <= n.start + n.length) { if (first < 0) first = x.value; last = x.value; }
+                    held |= first >= 0 && last > first + 60;
+                }
+            check (held, "drums: held-note roll with a CC1 swell");
+            // the parts synth plays that held roll as a roll (many strikes), and pizzicato as plucks
+            Clip hc = c; hc.notes.clear(); hc.bass.clear(); hc.parts[SecDrums] = h;
+            auto sp = defaultsOf (SynthParams::descriptors());
+            auto audio = OfflineRenderer::renderPartsDry (OfflineRenderer::bake (hc, ArpPlayer::Settings()), sp, 44100.0, 1.0);
+            bool finite = audio.getNumSamples() > 0;
+            for (int ch = 0; ch < audio.getNumChannels() && finite; ++ch)
+                for (int i = 0; i < audio.getNumSamples(); ++i) finite &= std::isfinite (audio.getSample (ch, i));
+            check (finite && audio.getMagnitude (0, audio.getNumSamples()) > 0.01f, "parts synth: renders audible, finite drum rolls");
+        }
+        // the orchestra reads CC1 = 0 on the strings as pizzicato: a plucked ring that outlasts the 50 ms note
+        {
+            auto env = [] (int cc)
+            {
+                Clip pc; pc.bpm = 120; pc.lengthBeats = 4;
+                pc.notes = { { 60, 0.0, 1.0, 0.8f } };
+                auto& p = pc.parts[SecStrings];
+                p.notes = { { bard::HighStrings, 69, 0.0, 0.1, 100 } };   // 50 ms at 120 bpm
+                p.ctrls = { { bard::HighStrings, 0, 1, cc, 0.0 } };
+                auto sp = defaultsOf (SynthParams::descriptors());
+                sp.hallMix = 0;
+                auto a = OfflineRenderer::renderPartsDry (pc, sp, 44100.0, 0.6);
+                std::vector<float> v;
+                for (int ms = 0; ms < 700; ms += 50) v.push_back (juce::Decibels::gainToDecibels (a.getRMSLevel (0, (int) (ms * 44.1), (int) (50 * 44.1))));
+                std::cout << "        CC1 " << cc << " envelope (dB / 50 ms):";
+                for (auto x : v) std::cout << " " << juce::roundToInt (x);
+                std::cout << "\n";
+                return v;
+            };
+            auto pz = env (0), ar = env (100);
+            const float pzPeak = *std::max_element (pz.begin(), pz.begin() + 3);
+            bool decays = true;
+            for (size_t i = 1; i < 9; ++i) decays &= pz[i] <= pz[i - 1] + 0.5f;
+            check (pz[0] > ar[0] + 4.0f && decays && pz[6] > pzPeak - 35.0f && pz[6] < pzPeak - 10.0f,
+                   "parts synth: strings with CC1 at zero pluck (sharp onset, ring on past the note and decay)");
+        }
+        // every section renders through the parts synth
+        {
+            Clip all = c;
+            for (int s = 0; s < NumOrchSections; ++s) all.parts[(size_t) s] = Orchestrator::makePart (c, s, 0);
+            auto baked = OfflineRenderer::bake (all, ArpPlayer::Settings(), 2);
+            bool sizes = true;
+            for (int s = 0; s < NumOrchSections; ++s) sizes &= baked.parts[(size_t) s].notes.size() >= 2 * all.parts[(size_t) s].notes.size() - 4;
+            bool clamped = true;
+            for (auto& part : baked.parts) for (auto& n : part.notes) clamped &= n.start >= 0.0;
+            check (sizes && clamped, "bake: parts repeat per pass; notes pushed before the first downbeat start at 0");
+            auto sp = defaultsOf (SynthParams::descriptors());
+            auto audio = OfflineRenderer::renderPartsDry (baked, sp, 44100.0, 2.0);
+            float pk = audio.getNumSamples() > 0 ? audio.getMagnitude (0, audio.getNumSamples()) : 0.0f;
+            check (pk > 0.02f && pk < 4.0f, "parts synth: the full orchestra renders at a sane level");
+        }
+        // player: parts go out on their own channels, drums are not transposed by held keys
+        {
+            Clip pc = c;
+            pc.parts[SecStrings] = Orchestrator::makePart (c, SecStrings, 0);
+            pc.parts[SecDrums] = Orchestrator::makePart (c, SecDrums, 0);
+            ArpPlayer p; p.prepare (48000); p.setClip (std::make_shared<Clip> (pc));
+            ArpPlayer::Settings st; st.transportPlaying = true; st.loop = false;
+            std::set<int> chans; int melodyCh = 0, bends = 0;
+            juce::MidiBuffer m;
+            for (int b = 0; b < 1200; ++b)
+            {
+                m.clear();
+                p.process (m, 512, pc.bpm, st);
+                for (auto meta : m) if (meta.getMessage().isNoteOn()) melodyCh |= meta.getMessage().getChannel() == 1 ? 1 : 2;
+                for (auto meta : p.getPartsMidi())
+                {
+                    const auto msg = meta.getMessage();
+                    if (msg.isNoteOn()) chans.insert (msg.getChannel());
+                    if (msg.isPitchWheel()) ++bends;
+                }
+            }
+            check (melodyCh == 1 && chans.count (2) && chans.count (3) && chans.count (10) && chans.count (11) && bends > 50,
+                   "player: melody on channel 1, violins 2, low strings 3, drums 10, timpani 11 (with pitch bend)");
+        }
+        // part MIDI files + clip state + transforms
+        {
+            Clip pc = c;
+            pc.name = "Iron Oath";
+            for (int s = 0; s < NumOrchSections; ++s) pc.parts[(size_t) s] = Orchestrator::makePart (c, s, s == SecDrums ? 1 : 0);
+            auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("arpv-parts-test");
+            dir.deleteRecursively(); dir.createDirectory();
+            auto f = dir.getChildFile (ClipIO::exportBaseName (pc) + ".mid");
+            auto files = ClipIO::writeMidiWithParts (pc, f);
+            juce::StringArray names;
+            for (auto& x : files) names.add (x.getFileNameWithoutExtension().fromLastOccurrenceOf (" - Iron Oath", false, false));
+            check (files.size() == 6 && names.joinIntoString (",") == ", Bass, Strings, Woodwinds, Brass, Drums",
+                   "MIDI export: melody + Bass + Strings / Woodwinds / Brass / Drums files");
+            juce::FileInputStream in (files[2]);
+            juce::MidiFile mf;
+            int ons = 0, bends = 0, rpn = 0; std::set<int> chs;
+            if (in.openedOk() && mf.readFrom (in))
+                for (int t = 0; t < mf.getNumTracks(); ++t)
+                    for (auto* ev : *mf.getTrack (t))
+                    {
+                        if (ev->message.isNoteOn()) { ++ons; chs.insert (ev->message.getChannel()); }
+                        if (ev->message.isPitchWheel()) ++bends;
+                        if (ev->message.isController() && ev->message.getControllerNumber() == 101) ++rpn;
+                    }
+            check (ons == (int) pc.parts[SecStrings].notes.size() && chs == std::set<int> ({ 2, 3 }) && bends > 50 && rpn >= 2,
+                   "Strings MIDI file: every note on channels 2 + 3, pitch bend and RPN bend range");
+            dir.deleteRecursively();
+
+            auto back = Clip::fromValueTree (pc.toValueTree());
+            bool same = true;
+            for (int s = 0; s < NumOrchSections; ++s)
+            {
+                const auto& a1 = pc.parts[(size_t) s]; const auto& b1 = back.parts[(size_t) s];
+                same &= a1.notes.size() == b1.notes.size() && a1.ctrls.size() == b1.ctrls.size() && a1.style == b1.style;
+                for (size_t i = 0; same && i < a1.notes.size(); ++i)
+                    same &= a1.notes[i].pitch == b1.notes[i].pitch && std::abs (a1.notes[i].start - b1.notes[i].start) < 1.0e-5;
+            }
+            check (same, "clip state keeps the orchestral parts");
+            auto up = pc; Transforms::transposeForExport (up, -1, 1);
+            check (up.parts[SecStrings].notes.front().pitch == pc.parts[SecStrings].notes.front().pitch + 12
+                       && up.parts[SecDrums].notes.front().pitch == pc.parts[SecDrums].notes.front().pitch,
+                   "export octave moves the melodic parts, not the drums");
+            auto ch = Transforms::chain ({ pc, pc }, { 1, 1 });
+            check (ch.parts[SecBrass].notes.size() >= 2 * pc.parts[SecBrass].notes.size() - 6, "pattern chain carries the orchestral parts");
+        }
+    }
+
     std::cout << (failures == 0 ? "All self-tests passed\n" : "Self-tests FAILED\n");
     return failures == 0 ? 0 : 1;
 }
@@ -696,6 +984,102 @@ int main (int argc, char** argv)
               << Generator::sagaDefaults (0).preset << " | Motif / Horn Call | " << Theory::keyNames()[chain.key] << " "
               << Theory::scales()[(size_t) chain.scaleIndex].name << ", " << Theory::timeSigName (chain.sig) << " | " << (int) chain.bpm
               << " | Demos 1–3 chained in the Patterns tab and exported as one file |\n";
+        ++num;
+    }
+
+    // ---- 3.3: the orchestra sections, one demo per play style + the full orchestra
+    {
+        index << "\n### Orchestra sections and play styles (3.3)\n\n"
+              << "Each demo is the generated sequence on its instrument plus one orchestral section in one play style "
+                 "(the section's MIDI file is next to it: open it in any DAW to see the CC1 / CC11 / CC2 / CC74 curves, pitch bend and timing).\n\n"
+              << "| # | Demo | Section | Play style | Sequence | Key & metre | BPM | Shows |\n|---|---|---|---|---|---|---|---|\n";
+        struct OrchDemo { const char* title; int saga; int section; juce::int64 seed; std::array<int, NumOrchSections> styles; bool bass; const char* mixer; const char* feature; };
+        const std::vector<OrchDemo> od {
+            { "Strings: Arco Legato",        4, Generator::SectionVerse,  515, { 0, -1, -1, -1 }, false, "Thunder Hall",  "Legato overlaps 10-30 ms, bow-change gaps, delayed pitch-bend vibrato, CC1 arcs, CC74 bow bite" },
+            { "Strings: Spiccato",           0, Generator::SectionVerse,  121, { 1, -1, -1, -1 }, false, "Battle Master", "Bouncing eighths at 15-30 % length, velocity 95-120, CC74 bite on every stroke" },
+            { "Strings: Pizzicato",          4, Generator::SectionVerse,  515, { 2, -1, -1, -1 }, false, "Thunder Hall",  "50 ms plucks, CC1 at zero (no swells), +/-10 ms spread across each chord" },
+            { "Strings: Tremolo",            2, Generator::SectionBuildUp, 313, { 3, -1, -1, -1 }, false, "Thunder Hall", "32nd-note bowed tremolo with an fp-crescendo on CC1" },
+            { "Woodwinds: Legato Phrasing",  4, Generator::SectionVerse,  515, { -1, 0, -1, -1 }, false, "Thunder Hall",  "Monophonic flute + oboe, breaths every two bars and after leaps, CC2 / CC11 swells, leap accents" },
+            { "Woodwinds: Staccato",         1, Generator::SectionVerse,  222, { -1, 1, -1, -1 }, false, "Battle Master", "Re-tongued eighths at 25-35 % length with CC2 tonguing spikes" },
+            { "Woodwinds: Trills & Ornaments", 4, Generator::SectionChorus, 525, { -1, 2, -1, -1 }, false, "Thunder Hall", "Trills, turns and grace notes on the long melody notes" },
+            { "Brass: Fanfare",              3, Generator::SectionChorus, 404, { -1, -1, 0, -1 }, false, "Battle Master", "Trumpets on the tune, horns in thirds, low-brass stabs: note-ons 15-40 ms early, steep CC1 blooms" },
+            { "Brass: Legato Swells",        5, Generator::SectionVerse,  616, { -1, -1, 1, -1 }, false, "Thunder Hall",  "Chord pads with CC1 / CC11 swells, slurred voice leading" },
+            { "Brass: Marcato Stabs",        6, Generator::SectionChorus, 808, { -1, -1, 2, -1 }, false, "Battle Master", "Short stabs at velocity 112-127 with a CC1 snap, triplet pickups in the trombones" },
+            { "Drums: Battle Groove",         6, Generator::SectionChorus, 808, { -1, -1, -1, 0 }, false, "Battle Master", "Gran cassa, snare backbeats with ghost notes, toms, tuned timpani, L/R hand velocities" },
+            { "Drums: Rolls (Note Repeat)",  0, Generator::SectionBuildUp, 131, { -1, -1, -1, 1 }, false, "Battle Master", "Rolls as note-repeat streams with a crescendo velocity curve" },
+            { "Drums: Rolls (Held + CC1)",   0, Generator::SectionBuildUp, 131, { -1, -1, -1, 2 }, false, "Battle Master", "Rolls as one held note with a CC1 swell (the orchestra re-strikes it as a roll)" },
+            { "Full Orchestra",              0, Generator::SectionChorus, 101, { 0, 0, 0, 0 }, true,  "Battle Master", "Strings + Woodwinds + Brass + Drums + Bass, all following the same sequence" },
+            { "Full Orchestra: Pizzicato & Marcato", 6, Generator::SectionChorus, 818, { 2, 1, 2, 1 }, true, "Battle Master", "Pizzicato strings, staccato winds, marcato brass, note-repeat rolls" },
+        };
+        for (auto& d : od)
+        {
+            const auto& sd = Generator::sagaDefaults (d.saga);
+            Clip ctx;
+            Generator::applySaga (ctx, d.saga);
+            GenParams gp;
+            gp.mode = sd.mode; gp.style = sd.style; gp.density = sd.density; gp.range = 0.4f; gp.lengthBars = 4; gp.seed = d.seed; gp.section = d.section;
+            auto clip = Generator::generate (ctx, gp);
+            if (d.section != Generator::SectionEnding) Generator::applyLoopEnd (clip, 0.125 * clip.beatsPerBar());
+            if (d.bass) clip.bass = Generator::makeBass (clip);
+            juce::StringArray used;
+            for (int s = 0; s < NumOrchSections; ++s)
+                if (d.styles[(size_t) s] >= 0)
+                {
+                    clip.parts[(size_t) s] = Orchestrator::makePart (clip, s, d.styles[(size_t) s]);
+                    used.add (Orchestrator::styleNames (s)[d.styles[(size_t) s]]);
+                }
+            auto baked = OfflineRenderer::bake (clip, ArpPlayer::Settings(), 2);
+
+            auto sp = defaultsOf (SynthParams::descriptors());
+            const auto& rp = presetByName (sd.preset);
+            applyValues (sp, SynthParams::descriptors(), rp.values);
+            auto fp = defaultsOf (FxParams::descriptors());
+            const auto& eq = FxChain::eqPresets()[(size_t) FxChain::eqPresetForCategory (rp.category)];
+            fp.eqLowCut = eq.lowCut; fp.eqLowGain = eq.lowGain; fp.eqMidFreq = eq.midFreq; fp.eqMidGain = eq.midGain;
+            fp.eqMidQ = eq.midQ; fp.eqHighGain = eq.highGain; fp.eqHighCut = eq.highCut;
+            FxChain::applyMixerPreset (fp, mixerByName (d.mixer));
+
+            const double sr = 44100.0;
+            std::vector<juce::AudioBuffer<float>> parts { OfflineRenderer::renderDry (baked, sp, sr, 5.0),
+                                                          OfflineRenderer::renderPartsDry (baked, sp, sr, 5.0) };
+            {
+                auto rmsDb = [] (const juce::AudioBuffer<float>& a)
+                { return a.getNumSamples() > 0 ? juce::Decibels::gainToDecibels (a.getRMSLevel (0, 0, a.getNumSamples())) : -100.0f; };
+                std::cout << "  levels: sequence " << rmsDb (parts[0]) << " dB RMS, section " << rmsDb (parts[1]) << " dB RMS\n";
+            }
+            // the sequence a little under the section, so the play style is what you hear
+            auto audio = OfflineRenderer::mixAndMaster (parts, { d.styles[0] >= 0 && d.styles[3] >= 0 ? 0.0f : -4.0f, 0.0f }, fp, clip.bpm, sr, true);
+            capPeak (audio, -2.0f);
+
+            const auto fileName = juce::String (num).paddedLeft ('0', 2) + "-Orchestra-" + slug (d.title) + ".mp3";
+            auto f = outDir.getChildFile (fileName);
+            const bool ok = OfflineRenderer::writeAudioFile (audio, sr, f);
+            // demo copies use dashes instead of spaces (release asset names cannot hold spaces)
+            juce::Array<juce::File> midiFiles;
+            for (auto& m : ClipIO::writeMidiWithParts (baked, f.withFileExtension ("mid")))
+            {
+                auto dashed = m.getSiblingFile (m.getFileName().replace (" ", "-"));
+                if (dashed != m) { dashed.deleteFile(); m.moveFileTo (dashed); }
+                midiFiles.add (dashed);
+            }
+            int partNotes = 0;
+            for (auto& part : baked.parts) partNotes += (int) part.notes.size();
+            std::cout << (ok ? "wrote " : "FAILED ") << f.getFullPathName() << "  (" << partNotes << " part notes, \"" << clip.name << "\", "
+                      << audio.getNumSamples() / sr << " s)\n";
+            juce::String midiLinks;
+            for (auto& m : midiFiles)
+            {
+                const auto label = m == midiFiles.getFirst() ? juce::String ("MIDI") : m.getFileNameWithoutExtension().fromLastOccurrenceOf ("-", false, false);
+                midiLinks << " · [" << label << "](docs/audio/" << m.getFileName() << ")";
+            }
+            juce::StringArray secs;
+            for (int s = 0; s < NumOrchSections; ++s) if (d.styles[(size_t) s] >= 0) secs.add (Orchestrator::sectionNames()[s]);
+            index << "| " << num << " | [" << d.title << "](docs/audio/" << fileName << ")" << midiLinks << " | " << secs.joinIntoString (" + ")
+                  << " | " << used.joinIntoString (", ") << " | **" << clip.name << "** on " << sd.preset << " | "
+                  << Theory::keyNames()[clip.key] << " " << Theory::scales()[(size_t) clip.scaleIndex].name << ", " << Theory::timeSigName (clip.sig)
+                  << " | " << (int) clip.bpm << " | " << d.feature << " |\n";
+            ++num;
+        }
     }
     outDir.getChildFile ("index.md").replaceWithText (index);
     std::cout << index;

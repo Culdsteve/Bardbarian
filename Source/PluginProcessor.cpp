@@ -162,6 +162,7 @@ void BardbarianProcessor::prepareToPlay (double sr, int block)
     keyboardState.reset();
     auto& h = T;
     h.synth.prepare (sr, block);
+    partsSynth.prepare (sr, block);
     h.player.prepare (sr);
     chainPlayer.prepare (sr);
     h.midi.ensureSize (16384);
@@ -239,7 +240,7 @@ void BardbarianProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     if (chainOn)
     {
         // pattern chain: plays once (or loops with LOOP) on the same instrument; live keys still sound
-        if (h.wasChain == false) { h.player.allNotesOff (h.midi, 0); h.wasChain = true; }
+        if (h.wasChain == false) { h.player.allNotesOff (h.midi, 0); partsSynth.allNotesOff(); h.wasChain = true; }
         h.midi.addEvents (inMidi, 0, n, 0);
         auto st = playerSettings (true);
         chainPlayer.process (h.midi, n, bpm, st);
@@ -247,7 +248,7 @@ void BardbarianProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     }
     else
     {
-        if (h.wasChain) { chainPlayer.allNotesOff (h.midi, 0); h.wasChain = false; }
+        if (h.wasChain) { chainPlayer.allNotesOff (h.midi, 0); partsSynth.allNotesOff(); h.wasChain = false; }
         h.midi.addEvents (inMidi, 0, n, 0);
         auto st = playerSettings (transport);
         st.recording = rec;
@@ -258,6 +259,7 @@ void BardbarianProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         h.player.allNotesOff (h.midi, 0);
         chainPlayer.allNotesOff (h.midi, 0);
         h.synth.allNotesOff (0, false);
+        partsSynth.allNotesOff();
     }
     if (! previewMidi.isEmpty()) h.midi.addEvents (previewMidi, 0, n, 0);
 
@@ -282,16 +284,22 @@ void BardbarianProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                 h.mixBuffer.copyFrom (c, 0, view, juce::jmin (c, view.getNumChannels() - 1), 0, n);
         }
     }
+    const auto sp = synthParamsSnapshot();
     if (! usedHosted)
     {
-        h.synth.setParams (synthParamsSnapshot());
+        h.synth.setParams (sp);
         h.synth.renderNextBlock (h.mixBuffer, h.midi, 0, n);
     }
+    // orchestral parts (strings, woodwinds, brass, drums): always through Bardbarian's orchestra
+    const auto& partsMidi = (chainOn ? chainPlayer : h.player).getPartsMidi();
+    OfflineRenderer::voiceParts (partsSynth, sp);
+    partsSynth.renderNextBlock (h.mixBuffer, partsMidi, 0, n);
     if (sound)
         for (int c = 0; c < 2; ++c) buffer.addFrom (c, 0, h.mixBuffer, c, 0, n);
 
-    // MIDI out on channel 1
+    // MIDI out: melody + bass on channel 1, the parts on their own channels (2-11)
     for (const auto meta : h.midi) midi.addEvent (meta.getMessage(), meta.samplePosition);
+    for (const auto meta : partsMidi) midi.addEvent (meta.getMessage(), meta.samplePosition);
 
     if (! chainOn && h.player.consumeSinglePassFinished())
         playing.store (false);
@@ -339,16 +347,18 @@ void BardbarianProcessor::pushClipToAudio()
 void BardbarianProcessor::replaceCurrent (Clip c)
 {
     auto& h = T;
+    refreshParts (c);
     h.clip = std::move (c);
     if (h.historyIndex >= 0 && h.historyIndex < (int) h.history.size()) h.history[(size_t) h.historyIndex] = h.clip;
     else { h.history = { h.clip }; h.historyIndex = 0; }
     pushClipToAudio();
 }
 
-void BardbarianProcessor::commitClip (Clip c, bool pushUndo)
+void BardbarianProcessor::commitClip (Clip c, bool pushUndo, bool keepParts)
 {
     auto& h = T;
     c.clampToLength();
+    if (! keepParts) refreshParts (c);
     h.clip = std::move (c);
     if (pushUndo)
     {
@@ -370,6 +380,7 @@ void BardbarianProcessor::commitClip (Clip c, bool pushUndo)
 
 void BardbarianProcessor::updateClipNoUndo (Clip c)
 {
+    refreshParts (c);
     T.clip = std::move (c);
     pushClipToAudio();
 }
@@ -386,6 +397,7 @@ void BardbarianProcessor::undo()
     if (! canUndo()) return;
     T.clip = T.history[(size_t) --T.historyIndex];
     T.section = T.clip.section;
+    refreshParts (T.clip);
     pushClipToAudio();
 }
 
@@ -394,6 +406,7 @@ void BardbarianProcessor::redo()
     if (! canRedo()) return;
     T.clip = T.history[(size_t) ++T.historyIndex];
     T.section = T.clip.section;
+    refreshParts (T.clip);
     pushClipToAudio();
 }
 
@@ -438,6 +451,49 @@ void BardbarianProcessor::refreshBass (Clip& c) const
     b.bass.clear();
     Transforms::setNoteLength (b, noteLength, false);   // the note-length setting covers the bass too
     c.bass = b.notes;
+}
+
+void BardbarianProcessor::refreshParts (Clip& c) const
+{
+    for (int s = 0; s < NumOrchSections; ++s)
+    {
+        auto& part = c.parts[(size_t) s];
+        if (sectionOn[(size_t) s] && ! c.notes.empty()) part = Orchestrator::makePart (c, s, sectionStyle[(size_t) s]);
+        else { part.clear(); part.style = sectionStyle[(size_t) s]; }
+    }
+}
+
+void BardbarianProcessor::setSectionOn (int section, bool on)
+{
+    if (section < 0 || section >= NumOrchSections) return;
+    sectionOn[(size_t) section] = on;
+    commitClip (T.clip);
+}
+
+void BardbarianProcessor::setSectionStyle (int section, int style)
+{
+    if (section < 0 || section >= NumOrchSections) return;
+    sectionStyle[(size_t) section] = juce::jlimit (0, Orchestrator::styleNames (section).size() - 1, style);
+    commitClip (T.clip);
+}
+
+void BardbarianProcessor::writeOrchestra (juce::ValueTree& v) const
+{
+    juce::StringArray on, st;
+    for (int s = 0; s < NumOrchSections; ++s) { on.add (sectionOn[(size_t) s] ? "1" : "0"); st.add (juce::String (sectionStyle[(size_t) s])); }
+    v.setProperty ("orchOn", on.joinIntoString (","), nullptr);
+    v.setProperty ("orchStyle", st.joinIntoString (","), nullptr);
+}
+
+void BardbarianProcessor::readOrchestra (const juce::ValueTree& v)
+{
+    const auto on = juce::StringArray::fromTokens (v.getProperty ("orchOn", "0,0,0,0").toString(), ",", "");
+    const auto st = juce::StringArray::fromTokens (v.getProperty ("orchStyle", "0,0,0,0").toString(), ",", "");
+    for (int s = 0; s < NumOrchSections; ++s)
+    {
+        sectionOn[(size_t) s] = s < on.size() && on[s].getIntValue() != 0;
+        sectionStyle[(size_t) s] = juce::jlimit (0, Orchestrator::styleNames (s).size() - 1, s < st.size() ? st[s].getIntValue() : 0);
+    }
 }
 
 void BardbarianProcessor::setBassOn (bool on)
@@ -952,6 +1008,7 @@ bool BardbarianProcessor::saveGeneratorTemplate (const juce::File& f)
     x.setProperty ("genStyle", T.genStyle, nullptr);
     x.setProperty ("section", T.section, nullptr);
     x.setProperty ("bassOn", bassOn, nullptr);
+    writeOrchestra (x);
     x.setProperty ("noteLength", noteLength, nullptr);
     x.setProperty ("exportKey", exportKey, nullptr);
     x.setProperty ("exportOctave", exportOctave, nullptr);
@@ -990,6 +1047,7 @@ bool BardbarianProcessor::loadGeneratorTemplate (const juce::File& f)
     T.genStyle = juce::jlimit (0, Generator::stylesFor (T.genMode).size() - 1, (int) x.getProperty ("genStyle", T.genStyle));
     T.section = juce::jlimit (0, Generator::sectionNames().size() - 1, (int) x.getProperty ("section", T.section));
     bassOn = x.getProperty ("bassOn", bassOn);
+    if (x.hasProperty ("orchOn")) readOrchestra (x);
     noteLength = juce::jlimit (0, Transforms::noteLengthNames().size() - 1, (int) x.getProperty ("noteLength", noteLength));
     exportKey = juce::jlimit (-1, 11, (int) x.getProperty ("exportKey", exportKey));
     exportOctave = juce::jlimit (-2, 2, (int) x.getProperty ("exportOctave", exportOctave));
@@ -1038,6 +1096,7 @@ juce::ValueTree BardbarianProcessor::extraState() const
     v.setProperty ("exportKey", exportKey, nullptr);
     v.setProperty ("exportOctave", exportOctave, nullptr);
     v.setProperty ("bassOn", bassOn, nullptr);
+    writeOrchestra (v);
     v.setProperty ("noteLength", noteLength, nullptr);
     juce::StringArray lk;
     for (auto& kv : locks) if (kv.second) lk.add (kv.first);
@@ -1083,6 +1142,7 @@ void BardbarianProcessor::restoreExtraState (const juce::ValueTree& v)
     exportKey = juce::jlimit (-1, 11, (int) v.getProperty ("exportKey", -1));
     exportOctave = juce::jlimit (-2, 2, (int) v.getProperty ("exportOctave", 0));
     bassOn = v.getProperty ("bassOn", false);
+    readOrchestra (v);
     noteLength = juce::jlimit (0, Transforms::noteLengthNames().size() - 1, (int) v.getProperty ("noteLength", 0));
     locks.clear();
     for (auto& k : juce::StringArray::fromTokens (v.getProperty ("locks", "").toString(), ",", ""))
@@ -1163,8 +1223,8 @@ juce::String BardbarianProcessor::exportBaseName() const { return exportBaseName
 
 bool BardbarianProcessor::exportClipMidi (const Clip& c, const juce::File& f) const
 {
-    // melody file + "<name> Bass.mid" when the clip has a bass
-    return ! ClipIO::writeMidiWithBass (bakeForExport (c, 1), f).isEmpty();
+    // melody file + "<name> Bass.mid" when the clip has a bass + "<name> Strings.mid" etc. per orchestral part
+    return ! ClipIO::writeMidiWithParts (bakeForExport (c, 1), f).isEmpty();
 }
 
 bool BardbarianProcessor::exportMidi (const juce::File& f) { return exportClipMidi (T.clip, f); }
@@ -1175,8 +1235,9 @@ juce::StringArray BardbarianProcessor::writeTempMidiForDrag (const Clip& c) cons
     dir.createDirectory();
     auto f = dir.getChildFile (ClipIO::safeFileName (exportBaseName (c)) + ".mid");
     ClipIO::bassFileFor (f).deleteFile();
+    for (int s = 0; s < NumOrchSections; ++s) ClipIO::partFileFor (f, s).deleteFile();
     juce::StringArray paths;
-    for (auto& w : ClipIO::writeMidiWithBass (bakeForExport (c, 1), f)) paths.add (w.getFullPathName());
+    for (auto& w : ClipIO::writeMidiWithParts (bakeForExport (c, 1), f)) paths.add (w.getFullPathName());
     return paths;
 }
 
@@ -1196,6 +1257,7 @@ juce::AudioBuffer<float> BardbarianProcessor::renderHostedPart (const Clip& bake
     p.prepare (sr);
     auto c = baked;
     c.lengthBeats = lastBeat + 1.0;
+    for (auto& part : c.parts) part.clear();   // the parts play through the built-in orchestra
     p.setClip (std::make_shared<Clip> (c));
     ArpPlayer::Settings st;
     st.transportPlaying = true;
@@ -1226,7 +1288,8 @@ juce::AudioBuffer<float> BardbarianProcessor::renderAudio (const Clip& baked, do
     std::vector<juce::AudioBuffer<float>> parts;
     if (T.hosted != nullptr) parts.push_back (renderHostedPart (baked, sr, tail));
     else parts.push_back (OfflineRenderer::renderDry (baked, synthParamsSnapshot(), sr, tail));
-    auto mix = OfflineRenderer::mixAndMaster (parts, { 0.0f }, fxParamsSnapshot(), baked.bpm, sr,
+    if (baked.hasParts()) parts.push_back (OfflineRenderer::renderPartsDry (baked, synthParamsSnapshot(), sr, tail));
+    auto mix = OfflineRenderer::mixAndMaster (parts, std::vector<float> (parts.size(), 0.0f), fxParamsSnapshot(), baked.bpm, sr,
                                               apvts.getRawParameterValue (IDs::fx)->load() > 0.5f);
     // With the mixer on, its limiter already sets the final level; otherwise normalise.
     if (apvts.getRawParameterValue ("fx_mxOn")->load() < 0.5f) OfflineRenderer::normalise (mix, -1.0f);
@@ -1269,6 +1332,7 @@ Clip BardbarianProcessor::makeRandomClip (const Clip& context, juce::Random& r, 
         if (! isLocked ("vel"))  Transforms::randomizeVelocities (c, r);
         if (! isLocked ("gate")) Transforms::randomizeGates (c, r);
     }
+    refreshParts (c);   // the orchestra sections that are on follow every batch clip
     return c;
 }
 
@@ -1279,10 +1343,11 @@ juce::String BardbarianProcessor::exportItem (const Clip& item, const juce::File
     // one unique stem for every file type of this item
     juce::String stem = base;
     for (int i = 2; folder.getChildFile (stem + ".mid").exists() || folder.getChildFile (stem + ".mp3").exists()
-                    || folder.getChildFile (stem + ".wav").exists() || folder.getChildFile (stem + " Bass.mid").exists(); ++i)
+                    || folder.getChildFile (stem + ".wav").exists() || folder.getChildFile (stem + " Bass.mid").exists()
+                    || folder.getChildFile (stem + " Strings.mid").exists() || folder.getChildFile (stem + " Drums.mid").exists(); ++i)
         stem = base + " (" + juce::String (i) + ")";
     bool ok = true;
-    if (midi) ok = ! ClipIO::writeMidiWithBass (baked, folder.getChildFile (stem + ".mid")).isEmpty() && ok;
+    if (midi) ok = ! ClipIO::writeMidiWithParts (baked, folder.getChildFile (stem + ".mid")).isEmpty() && ok;
     if (mp3 || wav)
     {
         const double sr = getSampleRate() > 0 ? getSampleRate() : 44100.0;
@@ -1368,7 +1433,7 @@ void BardbarianProcessor::buildChainIntoSequencer()
     auto c = chainClip();
     if (c.notes.empty() && chain.empty()) return;
     stopChain();
-    commitClip (c, true);
+    commitClip (c, true, true);   // keep each pattern's own parts
 }
 
 void BardbarianProcessor::playChain()

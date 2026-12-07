@@ -93,14 +93,16 @@ public:
         panicBtn.onClick = [this] { proc.panic(); status ("Panic: all notes off"); };
 
         exportMidiBtn.setTooltip ("Export what you hear as MIDI (chords, strum, octave).\n"
-                                  "Named \"Key Scale BPM - Name\"; export key / octave are set in the Batch tab.");
-        exportMp3Btn.setTooltip ("Render and export MP3 (instrument, FX and Mixer)");
-        exportWavBtn.setTooltip ("Render and export WAV (instrument, FX and Mixer)");
+                                  "Named \"Key Scale BPM - Name\"; export key / octave are set in the Batch tab.\n"
+                                  "Bass and each orchestra section (Strings, Woodwinds, Brass, Drums) get their own file.");
+        exportMp3Btn.setTooltip ("Render and export MP3 (instrument, orchestra sections, FX and Mixer)");
+        exportWavBtn.setTooltip ("Render and export WAV (instrument, orchestra sections, FX and Mixer)");
         exportMidiBtn.onClick = [this] { exportMidi(); };
         exportMp3Btn.onClick = [this] { exportAudio ("mp3"); };
         exportWavBtn.onClick = [this] { exportAudio ("wav"); };
         dragZone.makeFile = [this] { return proc.writeTempMidiForDrag(); };
-        dragZone.setTooltip ("Drag the clip into your DAW as a MIDI file (with a second \"... Bass\" file when Bass is on)");
+        dragZone.setTooltip ("Drag the clip into your DAW as a MIDI file (plus \"... Bass\" when Bass is on and \"... Strings\",\n"
+                             "\"... Woodwinds\", \"... Brass\", \"... Drums\" files for the orchestra sections that are on)");
 
         // ---------------- generator row
         sagaBox.addItemList (Generator::sagaNames(), 1);
@@ -209,6 +211,52 @@ public:
             roll.zoomToFit();
             status (bassBtn.getToggleState() ? "Bass added (" + juce::String ((int) proc.getClip().bass.size()) + " notes)" : "Bass removed");
         };
+
+        // ---------------- orchestra (3.3): a button + play-style dropdown per section
+        orchLabel.setText ("ORCHESTRA", juce::dontSendNotification);
+        orchLabel.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
+        orchLabel.setTooltip ("Orchestral parts that follow the sequence: each section plays its own MIDI channels with\n"
+                              "performance data (CC1 / CC11 dynamics, CC2 / CC74 attacks, pitch-bend vibrato and slides,\n"
+                              "legato overlaps, breaths, early brass, drum rolls). MIDI export writes one file per section.");
+        {
+            const auto names = Orchestrator::sectionNames();
+            static const char* blurbs[] = {
+                "Strings: violins + low strings (MIDI channels 2 and 3). Arco legato, spiccato, pizzicato or tremolo.",
+                "Woodwinds: flute + oboe (channels 4 and 5), monophonic lines with breaths and leap accents.",
+                "Brass: horns, trumpets, trombones and tuba (channels 6-9), pushed slightly early with steep CC1 blooms.",
+                "Drums: orchestral percussion (channel 10, GM drum keys) + timpani (channel 11): grooves and rolls." };
+            for (int s = 0; s < NumOrchSections; ++s)
+            {
+                auto& b = secBtns[(size_t) s];
+                b.setButtonText (names[s]);
+                b.setClickingTogglesState (true);
+                b.getProperties().set ("section", s);
+                b.setTooltip (juce::String (blurbs[s]) + "\nClick to add / remove the section; pick its play style on the right.");
+                b.onClick = [this, s]
+                {
+                    proc.setSectionOn (s, secBtns[(size_t) s].getToggleState());
+                    size_t count = 0;
+                    for (auto& n : proc.getClip().parts[(size_t) s].notes) { juce::ignoreUnused (n); ++count; }
+                    status (secBtns[(size_t) s].getToggleState()
+                                ? Orchestrator::sectionNames()[s] + " added: " + Orchestrator::styleNames (s)[proc.getSectionStyle (s)] + " (" + juce::String ((int) count) + " notes)"
+                                : Orchestrator::sectionNames()[s] + " removed");
+                };
+                auto& box = secStyle[(size_t) s];
+                box.addItemList (Orchestrator::styleNames (s), 1);
+                box.onChange = [this, s]
+                {
+                    if (syncing) return;
+                    const int st = secStyle[(size_t) s].getSelectedId() - 1;
+                    if (st < 0) return;
+                    if (! proc.isSectionOn (s)) proc.setSectionOn (s, true);
+                    proc.setSectionStyle (s, st);
+                    status (Orchestrator::sectionNames()[s] + ": " + Orchestrator::styleNames (s)[st] + " - " + Orchestrator::styleDescription (s, st));
+                };
+                addAndMakeVisible (b);
+                addAndMakeVisible (box);
+            }
+            addAndMakeVisible (orchLabel);
+        }
 
         auto transform = [this] (juce::TextButton& b, const juce::String& tip, std::function<void (Clip&)> fn)
         {
@@ -570,6 +618,21 @@ public:
         }
         r.removeFromTop (4);
 
+        // ---------------- orchestra row
+        {
+            auto a = r.removeFromTop (30);
+            orchLabel.setBounds (a.removeFromLeft (92));
+            const int w = a.getWidth() / NumOrchSections;
+            for (int s = 0; s < NumOrchSections; ++s)
+            {
+                auto cell = a.removeFromLeft (w).reduced (3, 1);
+                secBtns[(size_t) s].setBounds (cell.removeFromLeft (110));
+                cell.removeFromLeft (4);
+                secStyle[(size_t) s].setBounds (cell.removeFromLeft (juce::jmin (cell.getWidth(), 220)).reduced (0, 2));
+            }
+        }
+        r.removeFromTop (4);
+
         // ---------------- bottom: keyboard + tabs, rest is the piano roll
         keyboard.setBounds (r.removeFromBottom (54));
         keyboard.setKeyWidth ((float) keyboard.getWidth() / 50.0f);
@@ -604,6 +667,16 @@ public:
         noteLenBox.setSelectedId (proc.getNoteLength() + 1, juce::dontSendNotification);
         bassBtn.setToggleState (proc.isBassOn(), juce::dontSendNotification);
         bassBtn.setColour (juce::TextButton::buttonOnColourId, Themes::bassColour (editor.getLnf().theme()));
+        bassBtn.setColour (juce::TextButton::textColourOnId, juce::Colour (0xff1a1410));
+        for (int s = 0; s < NumOrchSections; ++s)
+        {
+            const int st = proc.getSectionStyle (s);
+            secBtns[(size_t) s].setToggleState (proc.isSectionOn (s), juce::dontSendNotification);
+            secBtns[(size_t) s].setColour (juce::TextButton::buttonOnColourId, Themes::sectionColour (editor.getLnf().theme(), s));
+            secBtns[(size_t) s].setColour (juce::TextButton::textColourOnId, juce::Colour (0xff1a1410));
+            secStyle[(size_t) s].setSelectedId (st + 1, juce::dontSendNotification);
+            secStyle[(size_t) s].setTooltip (Orchestrator::styleNames (s)[st] + ": " + Orchestrator::styleDescription (s, st));
+        }
         undoBtn.setEnabled (proc.canUndo());
         redoBtn.setEnabled (proc.canRedo());
         recBtn.setToggleState (proc.recording.load(), juce::dontSendNotification);
@@ -684,6 +757,9 @@ private:
     juce::Label nameLabel;
     juce::TextButton renameBtn { "Rename" }, presetsBtn { "Presets" }, templatesBtn { "Templates" };
     juce::TextButton bassBtn { "Bass" };
+    juce::Label orchLabel;
+    std::array<juce::TextButton, NumOrchSections> secBtns;
+    std::array<juce::ComboBox, NumOrchSections> secStyle;
     juce::ComboBox noteLenBox;
     LockButton noteLenLock;
     IconButton maxBtn { IconButton::Square, "Maximize" }, panicBtn { IconButton::Skull, "Panic", true };
@@ -957,6 +1033,7 @@ BardbarianEditor::BardbarianEditor (BardbarianProcessor& p) : AudioProcessorEdit
     view->firstLayoutDone();
 
     // Developer hook used to produce the README screenshots: BARD_SNAPSHOT=out.png [BARD_THEME=name] [BARD_TAB=n] [BARD_BASS=1]
+    // [BARD_ORCH=s,w,b,d] (play style per section, -1 = off)
     const auto snap = juce::SystemStats::getEnvironmentVariable ("BARD_SNAPSHOT", {});
     if (snap.isNotEmpty())
     {
@@ -964,6 +1041,9 @@ BardbarianEditor::BardbarianEditor (BardbarianProcessor& p) : AudioProcessorEdit
         if (themeEnv.isNotEmpty()) applyTheme (themeEnv);
         view->selectTab (juce::SystemStats::getEnvironmentVariable ("BARD_TAB", "0").getIntValue());
         if (juce::SystemStats::getEnvironmentVariable ("BARD_BASS", {}).isNotEmpty()) { proc.setBassOn (true); view->firstLayoutDone(); }
+        const auto orch = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("BARD_ORCH", {}), ",", "");
+        for (int s = 0; s < juce::jmin (orch.size(), (int) arp::NumOrchSections); ++s)
+            if (orch[s].getIntValue() >= 0) { proc.setSectionStyle (s, orch[s].getIntValue()); proc.setSectionOn (s, true); }
         juce::Timer::callAfterDelay (2500, [this, snap]
         {
             proc.uiScale = 1.0f;          // the view is captured at 100 %

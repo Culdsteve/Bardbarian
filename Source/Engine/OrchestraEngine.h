@@ -103,6 +103,13 @@ public:
     /** -1: multitimbral (channel n plays instrument n-1). 0..10: every channel plays that instrument. */
     void setInputRouting (int instrumentOrMinusOne);
 
+    /** Performance mode (used for the orchestral parts): overlapping notes on a channel slur from one
+        pitch to the next without a new attack (when exactly one note is held), and strings play
+        pizzicato when CC1 is at zero as the note starts. Off by default. */
+    void setPerformanceMode (bool on);
+
+    /** Channel messages: note on / off, pitch bend (RPN 0 sets the range, default +/-2 semitones),
+        CC1 dynamics / timbre, CC2 breath (winds), CC7, CC11 expression, CC74 brightness, CC20 choir vowel. */
     void handleMidi (uint8_t status, uint8_t data1, uint8_t data2);
     void allNotesOff();
 

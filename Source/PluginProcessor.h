@@ -8,6 +8,8 @@
 #include "Engine/SynthPresets.h"
 #include "Engine/FxChain.h"
 #include "Engine/OfflineRenderer.h"
+#include "Engine/PartsSynth.h"
+#include "Engine/Orchestrator.h"
 
 namespace IDs
 {
@@ -66,7 +68,8 @@ public:
 
     // ---- clip & history (message thread)
     const arp::Clip& getClip() const { return T.clip; }
-    void commitClip (arp::Clip c, bool pushUndo = true);
+    /** Takes a new clip; its orchestral parts are rebuilt from the section buttons unless keepParts. */
+    void commitClip (arp::Clip c, bool pushUndo = true, bool keepParts = false);
     void updateClipNoUndo (arp::Clip c);                 // live edits while dragging
     void beginEditGesture();                              // snapshot for undo before a drag
     bool canUndo() const { return T.historyIndex > 0; }
@@ -96,6 +99,14 @@ public:
     void setBassOn (bool on);
     /** Rebuilds (or clears, when bass is off) the bass of `c` from its notes and progression. */
     void refreshBass (arp::Clip& c) const;
+
+    // ---- orchestra (3.3): Strings / Woodwinds / Brass / Drums buttons + a play style each
+    bool isSectionOn (int section) const { return section >= 0 && section < arp::NumOrchSections && sectionOn[(size_t) section]; }
+    void setSectionOn (int section, bool on);
+    int getSectionStyle (int section) const { return section >= 0 && section < arp::NumOrchSections ? sectionStyle[(size_t) section] : 0; }
+    void setSectionStyle (int section, int style);
+    /** Rebuilds the clip's parts for the sections that are on (deterministic: same clip, same parts). */
+    void refreshParts (arp::Clip& c) const;
 
     // ---- note length (index into Transforms::noteLengthNames(); 0 = Free)
     int getNoteLength() const { return noteLength; }
@@ -253,6 +264,11 @@ private:
     arp::Clip postProcess (arp::Clip, juce::int64 seed, int noteLen = -1) const;   // -1 = current note length
     bool bassOn = false;
     int noteLength = 0;
+    std::array<bool, arp::NumOrchSections> sectionOn {};
+    std::array<int, arp::NumOrchSections> sectionStyle {};
+    arp::PartsSynth partsSynth;
+    void writeOrchestra (juce::ValueTree&) const;
+    void readOrchestra (const juce::ValueTree&);
     void replaceCurrent (arp::Clip c);   // change without a new undo step
     void diceContext (arp::Clip&, juce::Random&) const;
     juce::AudioBuffer<float> renderHostedPart (const arp::Clip& baked, double sr, double tail);

@@ -1,4 +1,5 @@
 #include "OfflineRenderer.h"
+#include "Orchestrator.h"
 #include "Mp3Writer.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -14,6 +15,9 @@ juce::AudioBuffer<float> render (const Clip& clip, const SynthParams& sp, const 
     HybridSynth synth;
     synth.prepare (sr, block);
     synth.setParams (sp);
+    PartsSynth parts;
+    parts.prepare (sr, block);
+    voiceParts (parts, sp);
     FxChain fx;
     fx.prepare (sr, block);
     ArpPlayer player;
@@ -58,6 +62,7 @@ juce::AudioBuffer<float> render (const Clip& clip, const SynthParams& sp, const 
         tmp.setSize (2, n, false, false, true);
         tmp.clear();
         synth.renderNextBlock (tmp, midi, 0, n);
+        if (clip.hasParts()) parts.renderNextBlock (tmp, player.getPartsMidi(), 0, n);
         fx.process (tmp, fp, clip.bpm, o.fxEnabled);
         for (int c = 0; c < 2; ++c) out.copyFrom (c, pos, tmp, c, 0, n);
     }
@@ -72,7 +77,14 @@ Clip bake (const Clip& clip, ArpPlayer::Settings st, int passes, double sr)
     // (no chord, no strum) so it stays a separate track.
     Clip melody = clip;
     melody.bass.clear();
+    for (auto& part : melody.parts) part.clear();
     Clip out = bakeMelody (melody, st, passes, sr);
+    // orchestral parts: repeated and scaled to real beats as written, moved with the octave setting
+    for (int s = 0; s < NumOrchSections; ++s)
+    {
+        out.parts[(size_t) s] = Orchestrator::bake (clip.parts[(size_t) s], clip.lengthBeats, passes, st.speed);
+        if (st.octave != 0) Orchestrator::transpose (out.parts[(size_t) s], juce::jlimit (-3, 3, st.octave) * 12);
+    }
     if (! clip.bass.empty())
     {
         Clip b = clip;
@@ -159,6 +171,7 @@ juce::AudioBuffer<float> renderDry (const Clip& baked, const SynthParams& sp, do
     player.prepare (sr);
     auto c = baked;
     c.lengthBeats = lastBeat + 1.0;
+    for (auto& part : c.parts) part.clear();
     player.setClip (std::make_shared<Clip> (c));
     ArpPlayer::Settings st;
     st.transportPlaying = true;
@@ -174,6 +187,49 @@ juce::AudioBuffer<float> renderDry (const Clip& baked, const SynthParams& sp, do
         tmp.setSize (2, n, false, false, true);
         tmp.clear();
         synth.renderNextBlock (tmp, midi, 0, n);
+        for (int ch = 0; ch < 2; ++ch) out.copyFrom (ch, pos, tmp, ch, 0, n);
+    }
+    return out;
+}
+
+void voiceParts (PartsSynth& ps, const SynthParams& sp)
+{
+    // the parts sit in the same hall as the melody, at a level that holds their own against it
+    ps.setVoicing ((int) std::round (sp.hall), sp.hallSize, sp.hallMix, sp.level + 3.0f);
+}
+
+juce::AudioBuffer<float> renderPartsDry (const Clip& baked, const SynthParams& sp, double sr, double tail)
+{
+    if (! baked.hasParts()) return {};
+    constexpr int block = 512;
+    double lastBeat = baked.lengthBeats;
+    for (auto& part : baked.parts)
+        for (auto& n : part.notes) lastBeat = juce::jmax (lastBeat, n.start + n.length);
+    const int total = (int) ((lastBeat * 60.0 / juce::jmax (1.0, baked.bpm) + tail) * sr);
+    PartsSynth synth;
+    synth.prepare (sr, block);
+    voiceParts (synth, sp);
+    ArpPlayer player;
+    player.prepare (sr);
+    auto c = baked;
+    c.lengthBeats = lastBeat + 1.0;
+    c.notes.clear();
+    c.bass.clear();
+    player.setClip (std::make_shared<Clip> (c));
+    ArpPlayer::Settings st;
+    st.transportPlaying = true;
+    st.loop = false;
+    juce::AudioBuffer<float> out (2, total), tmp (2, block);
+    out.clear();
+    juce::MidiBuffer midi;
+    for (int pos = 0; pos < total; pos += block)
+    {
+        const int n = juce::jmin (block, total - pos);
+        midi.clear();
+        player.process (midi, n, baked.bpm, st);
+        tmp.setSize (2, n, false, false, true);
+        tmp.clear();
+        synth.renderNextBlock (tmp, player.getPartsMidi(), 0, n);
         for (int ch = 0; ch < 2; ++ch) out.copyFrom (ch, pos, tmp, ch, 0, n);
     }
     return out;
