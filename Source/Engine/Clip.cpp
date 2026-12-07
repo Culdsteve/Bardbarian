@@ -380,7 +380,7 @@ bool writePartMidi (const Clip& c, int section, const juce::File& f)
     const auto& part = c.parts[(size_t) section];
     if (part.empty()) return false;
     constexpr int ppq = 960;
-    auto tick = [] (double beat) { return std::round (juce::jmax (0.0, beat) * ppq); };
+    auto tick = [] (double beat) { return std::round (juce::jmax (0.0, beat) * 960.0); };
 
     juce::MidiFile mf;
     mf.setTicksPerQuarterNote (ppq);
