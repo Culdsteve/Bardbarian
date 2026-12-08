@@ -137,6 +137,7 @@ Clip chain (const std::vector<Clip>& clips, const std::vector<int>& repeats)
     out = clips.front();
     out.notes.clear();
     out.bass.clear();
+    out.drums.clear();
     out.section = -1;  // a chained pattern spans several song sections
     double t = 0.0;
     juce::StringArray names;
@@ -149,6 +150,7 @@ Clip chain (const std::vector<Clip>& clips, const std::vector<int>& repeats)
         {
             for (auto n : c.notes) { n.start += t; n.selected = false; out.notes.push_back (n); }
             for (auto n : c.bass)  { n.start += t; n.selected = false; out.bass.push_back (n); }
+            for (auto n : c.drums) { n.start += t; n.selected = false; out.drums.push_back (n); }
             t += c.lengthBeats;
         }
         names.addIfNotAlreadyThere (c.name);
@@ -247,5 +249,75 @@ void setNoteLength (Clip& c, int index, bool includeBass)
     setLengths (c.notes, len, c.lengthBeats);
     if (includeBass) setLengths (c.bass, len, c.lengthBeats);
     c.sortNotes();
+}
+
+void barRange (const Clip& c, int bar, double& b0, double& b1)
+{
+    const double bpb = c.beatsPerBar();
+    b0 = juce::jlimit (0.0, c.lengthBeats, bar * bpb);
+    b1 = juce::jlimit (b0, c.lengthBeats, (bar + 1) * bpb);
+}
+
+static void replaceRange (std::vector<Note>& dst, const std::vector<Note>& src, double b0, double b1)
+{
+    dst.erase (std::remove_if (dst.begin(), dst.end(), [b0, b1] (const Note& n) { return n.start >= b0 - 1.0e-9 && n.start < b1 - 1.0e-9; }),
+               dst.end());
+    for (auto n : src)
+        if (n.start >= b0 - 1.0e-9 && n.start < b1 - 1.0e-9)
+        {
+            n.length = juce::jmax (1.0 / 64.0, juce::jmin (n.length, b1 - n.start));
+            dst.push_back (n);
+        }
+}
+
+Clip mergeBar (const Clip& before, const Clip& after, int bar)
+{
+    if (bar < 0) return after;
+    Clip out = before;
+    double b0, b1;
+    barRange (before, bar, b0, b1);
+    if (b1 <= b0) return out;
+    replaceRange (out.notes, after.notes, b0, b1);
+    replaceRange (out.bass, after.bass, b0, b1);
+    replaceRange (out.drums, after.drums, b0, b1);
+    out.sortNotes();
+    return out;
+}
+
+void applyInBar (Clip& c, int bar, const std::function<void (Clip&)>& fn)
+{
+    if (bar < 0) { fn (c); return; }
+    double b0, b1;
+    barRange (c, bar, b0, b1);
+    if (b1 <= b0) return;
+    auto cut = [b0, b1] (const std::vector<Note>& v)
+    {
+        std::vector<Note> o;
+        for (auto n : v)
+            if (n.start >= b0 - 1.0e-9 && n.start < b1 - 1.0e-9) { n.start -= b0; o.push_back (n); }
+        return o;
+    };
+    Clip sub = c;
+    sub.notes = cut (c.notes);
+    sub.bass = cut (c.bass);
+    sub.drums = cut (c.drums);
+    sub.lengthBeats = b1 - b0;
+    sub.progression = { c.degreeAtBeat (b0 + 1.0e-3) };
+    const auto drumsIn = sub.drums;
+    fn (sub);
+    // note tools leave the drums alone (a clamp to the bar may shorten them); Clear does not
+    bool drumsTouched = sub.drums.size() != drumsIn.size();
+    for (size_t i = 0; ! drumsTouched && i < drumsIn.size(); ++i)
+        drumsTouched = sub.drums[i].pitch != drumsIn[i].pitch || std::abs (sub.drums[i].start - drumsIn[i].start) > 1.0e-9;
+    sub.clampToLength();
+    for (auto* v : { &sub.notes, &sub.bass, &sub.drums })
+        for (auto& n : *v) n.start += b0;
+    Clip after = c;
+    after.notes = sub.notes;
+    after.bass = sub.bass;
+    after.drums = sub.drums;
+    auto drumsBefore = c.drums;
+    c = mergeBar (c, after, bar);
+    if (! drumsTouched) c.drums = std::move (drumsBefore);   // keep hits ringing over the bar line as they were
 }
 } // namespace arp::Transforms

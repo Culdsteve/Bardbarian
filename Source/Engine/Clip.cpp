@@ -25,11 +25,12 @@ void Clip::sortNotes()
     auto less = [] (const Note& a, const Note& b) { return a.start < b.start || (a.start == b.start && a.pitch < b.pitch); };
     std::stable_sort (notes.begin(), notes.end(), less);
     std::stable_sort (bass.begin(), bass.end(), less);
+    std::stable_sort (drums.begin(), drums.end(), less);
 }
 
 void Clip::clampToLength()
 {
-    for (auto* v : { &notes, &bass })
+    for (auto* v : { &notes, &bass, &drums })
     {
         v->erase (std::remove_if (v->begin(), v->end(), [this] (const Note& n)
         {
@@ -53,7 +54,7 @@ bool Clip::anySelected() const
 
 bool Clip::sameContent (const Clip& o) const
 {
-    return name == o.name && notes == o.notes && bass == o.bass && key == o.key && scaleIndex == o.scaleIndex
+    return name == o.name && notes == o.notes && bass == o.bass && drums == o.drums && key == o.key && scaleIndex == o.scaleIndex
            && sig == o.sig && saga == o.saga && section == o.section && bpm == o.bpm
            && progression == o.progression && lengthBeats == o.lengthBeats && grid == o.grid;
 }
@@ -93,6 +94,7 @@ juce::ValueTree Clip::toValueTree() const
     };
     addNotes (notes, "N");
     addNotes (bass, "B");   // bass track (1.4); older versions ignore it
+    addNotes (drums, "D");  // drum track (3.3)
     return v;
 }
 
@@ -120,15 +122,15 @@ Clip Clip::fromValueTree (const juce::ValueTree& v)
     if (c.progression.empty()) c.progression.push_back (0);
     for (auto nt : v)
     {
-        const bool isBass = nt.hasType ("B");
-        if (! nt.hasType ("N") && ! isBass) continue;
+        const bool isBass = nt.hasType ("B"), isDrum = nt.hasType ("D");
+        if (! nt.hasType ("N") && ! isBass && ! isDrum) continue;
         Note n;
         n.pitch = nt.getProperty ("p", 60);
         n.start = nt.getProperty ("s", 0.0);
         n.length = nt.getProperty ("l", 0.25);
         n.velocity = (float) (double) nt.getProperty ("v", 0.8);
         n.gate = (float) (double) nt.getProperty ("g", 1.0);
-        (isBass ? c.bass : c.notes).push_back (n);
+        (isDrum ? c.drums : isBass ? c.bass : c.notes).push_back (n);
     }
     c.sortNotes();
     return c;
@@ -253,9 +255,9 @@ juce::String safeFileName (const juce::String& name)
     return s.isEmpty() ? juce::String ("Bardbarian") : s;
 }
 
-bool writeMidi (const Clip& c, const juce::File& f)
+bool writeMidi (const Clip& c, const juce::File& f, int channel)
 {
-    auto mf = c.toMidiFile();
+    auto mf = c.toMidiFile (channel);
     f.deleteFile();
     juce::FileOutputStream out (f);
     if (! out.openedOk()) return false;
@@ -303,8 +305,24 @@ Clip bassClip (const Clip& c)
     Clip b = c;
     b.notes = c.bass;
     b.bass.clear();
+    b.drums.clear();
     b.name = c.name + " Bass";
     return b;
+}
+
+Clip drumsClip (const Clip& c)
+{
+    Clip d = c;
+    d.notes = c.drums;
+    d.bass.clear();
+    d.drums.clear();
+    d.name = c.name + " Drums";
+    return d;
+}
+
+juce::File drumsFileFor (const juce::File& melodyFile)
+{
+    return melodyFile.getSiblingFile (melodyFile.getFileNameWithoutExtension() + " Drums" + melodyFile.getFileExtension());
 }
 
 juce::File bassFileFor (const juce::File& melodyFile)
@@ -317,12 +335,18 @@ juce::Array<juce::File> writeMidiWithBass (const Clip& c, const juce::File& f)
     juce::Array<juce::File> files;
     Clip melody = c;
     melody.bass.clear();
+    melody.drums.clear();
     if (! writeMidi (melody, f)) return files;
     files.add (f);
     if (! c.bass.empty())
     {
         auto bf = bassFileFor (f);
         if (writeMidi (bassClip (c), bf)) files.add (bf);
+    }
+    if (! c.drums.empty())
+    {
+        auto df = drumsFileFor (f);
+        if (writeMidi (drumsClip (c), df, 10)) files.add (df);   // General-MIDI drum channel
     }
     return files;
 }

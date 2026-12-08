@@ -1,5 +1,6 @@
 #pragma once
 #include "Clip.h"
+#include <functional>
 
 namespace arp::Transforms
 {
@@ -25,6 +26,16 @@ namespace arp::Transforms
     double noteLengthBeats (int index);     // 0 = Free, -1 = Legato
     /** Sets every note (and the bass, if asked) to the chosen length, clamped to the clip end. */
     void setNoteLength (Clip&, int index, bool includeBass = true);
+
+    // ---- bar select: confine changes to one bar
+    /** Beat range [b0, b1) of a bar (one entry of the progression lane), clamped to the clip. */
+    void barRange (const Clip&, int bar, double& b0, double& b1);
+    /** `before` with the notes (and bass) of one bar replaced by those of `after` in that bar.
+        Everything else (other bars, context, name) comes from `before`. Notes are cut at the bar end. */
+    Clip mergeBar (const Clip& before, const Clip& after, int bar);
+    /** Runs `fn` on the bar as its own little clip (starting at 0, its own chord), then puts it back:
+        moves and slides wrap inside the bar, nothing leaks into the other bars. bar < 0 = whole clip. */
+    void applyInBar (Clip&, int bar, const std::function<void (Clip&)>& fn);
 
     /** Conform a clip to another key / scale (transpose by key delta then snap into the scale). */
     void conformTo (Clip&, int key, int scaleIndex);

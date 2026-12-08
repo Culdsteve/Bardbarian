@@ -43,6 +43,7 @@ struct Clip
     int saga = 0;             // Bardbarian music style (Forge March, Wheel of Toil, ...)
     int section = 1;          // song section the notes were shaped for (Intro, Verse, Chorus ...); -1 = none (a chained pattern)
     std::vector<Note> bass;   // separate bass track (empty = no bass)
+    std::vector<Note> drums;  // battle drums (pitches = bard::perc keys, MIDI channel 10; empty = no drums)
 
     const ScaleDef& scale() const;
     int rootMidi() const { return (rootOctave + 1) * 12 + key; }
@@ -70,16 +71,20 @@ namespace ClipIO
     juce::File userDir();                         // Documents/Bardbarian
     juce::File userSubDir (const juce::String&);  // Documents/Bardbarian/<sub>
     juce::String safeFileName (const juce::String& name);
-    bool writeMidi (const Clip&, const juce::File&);
+    bool writeMidi (const Clip&, const juce::File&, int channel = 1);
     /** One track per clip (channel = track index + 1). Tempo / time signature from the first clip. */
     bool writeMidiTracks (const std::vector<Clip>&, const juce::File&);
     /** "D Lydian 90bpm - Name": key, scale and tempo in front of the clip name. */
     juce::String exportBaseName (const Clip&);
     /** The bass track as its own clip (name + " Bass"), or an empty clip when there is no bass. */
     Clip bassClip (const Clip&);
-    /** Writes `f` (melody) and, when the clip has a bass, "<name> Bass.mid" next to it. Returns the files written. */
+    /** Writes `f` (melody) and, when the clip has a bass, "<name> Bass.mid" next to it, and when it has
+        drums, "<name> Drums.mid" (channel 10). Returns the files written. */
     juce::Array<juce::File> writeMidiWithBass (const Clip&, const juce::File& f);
     juce::File bassFileFor (const juce::File& melodyFile);
+    /** The drum track as its own clip (name + " Drums"). */
+    Clip drumsClip (const Clip&);
+    juce::File drumsFileFor (const juce::File& melodyFile);   // "<name> Drums.mid"
     juce::File writeTempMidiForDrag (const Clip&);
 }
 } // namespace arp

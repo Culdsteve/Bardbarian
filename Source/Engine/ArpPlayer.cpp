@@ -37,8 +37,8 @@ void ArpPlayer::allNotesOff (juce::MidiBuffer& out, int offset)
 {
     for (auto& a : active)
     {
-        out.addEvent (juce::MidiMessage::noteOff (1, a.pitch), offset);
-        activeFlags[(size_t) a.pitch].store (false);
+        out.addEvent (juce::MidiMessage::noteOff (a.drum ? drumChannel : 1, a.pitch), offset);
+        if (! a.drum) activeFlags[(size_t) a.pitch].store (false);
     }
     active.clear();
     pending.clear();
@@ -56,9 +56,9 @@ void ArpPlayer::cutAll (juce::MidiBuffer& out, int offset, const Settings& s)
 {
     for (auto& a : active)
     {
-        out.addEvent (juce::MidiMessage::noteOff (s.outChannel, a.pitch), offset);
-        if (s.recording && ! a.bass) recordFifo.push ({ a.pitch, 0.0f, recBeat, -1.0 });
-        activeFlags[(size_t) a.pitch].store (false);
+        out.addEvent (juce::MidiMessage::noteOff (a.drum ? drumChannel : s.outChannel, a.pitch), offset);
+        if (s.recording && ! a.bass && ! a.drum) recordFifo.push ({ a.pitch, 0.0f, recBeat, -1.0 });
+        if (! a.drum) activeFlags[(size_t) a.pitch].store (false);
     }
     active.clear();
     pending.clear();
@@ -106,23 +106,24 @@ void ArpPlayer::buildShape (const Settings& s, int& transpose)
 }
 
 void ArpPlayer::noteOn (juce::MidiBuffer& out, int pitch, float vel, double lenSamples, int offset, const Settings& s,
-                        double beatAt, double clipPosAt, double strumBeats, bool bass)
+                        double beatAt, double clipPosAt, double strumBeats, bool bass, bool drum)
 {
     if (pitch < 0 || pitch > 127) return;
+    const int ch = drum ? drumChannel : s.outChannel;
     for (auto it = active.begin(); it != active.end(); ++it)
-        if (it->pitch == pitch)
+        if (it->pitch == pitch && it->drum == drum)
         {
-            out.addEvent (juce::MidiMessage::noteOff (s.outChannel, pitch), offset);
-            if (s.recording && ! it->bass) recordFifo.push ({ pitch, 0.0f, beatAt, -1.0 });
+            out.addEvent (juce::MidiMessage::noteOff (ch, pitch), offset);
+            if (s.recording && ! it->bass && ! it->drum) recordFifo.push ({ pitch, 0.0f, beatAt, -1.0 });
             active.erase (it);
             break;
         }
     vel = juce::jlimit (0.01f, 1.0f, vel);
-    out.addEvent (juce::MidiMessage::noteOn (s.outChannel, pitch, vel), offset);
-    if (s.recording && ! bass) recordFifo.push ({ pitch, vel, beatAt, clipPosAt, strumBeats });   // the bass is never recorded
+    out.addEvent (juce::MidiMessage::noteOn (ch, pitch, vel), offset);
+    if (s.recording && ! bass && ! drum) recordFifo.push ({ pitch, vel, beatAt, clipPosAt, strumBeats });   // bass and drums are never recorded
     if (active.size() < active.capacity())
-        active.push_back ({ pitch, juce::jmax (1.0, lenSamples) + offset, bass });
-    activeFlags[(size_t) pitch].store (true, std::memory_order_relaxed);
+        active.push_back ({ pitch, juce::jmax (1.0, lenSamples) + offset, bass, drum });
+    if (! drum) activeFlags[(size_t) pitch].store (true, std::memory_order_relaxed);
 }
 
 void ArpPlayer::emitGroup (juce::MidiBuffer& out, int offset, int s0, int s1, double rate, double beatsPerSample,
@@ -242,9 +243,9 @@ void ArpPlayer::emitDueOffs (juce::MidiBuffer& out, int s0, int s1, const Settin
         if (it->samplesLeft < (double) s1)
         {
             const int off = juce::jlimit (s0, s1 - 1, (int) it->samplesLeft);
-            out.addEvent (juce::MidiMessage::noteOff (s.outChannel, it->pitch), off);
-            if (s.recording && ! it->bass) recordFifo.push ({ it->pitch, 0.0f, recBeat + (off - s0) * beatsPerSample, -1.0 });
-            activeFlags[(size_t) it->pitch].store (false, std::memory_order_relaxed);
+            out.addEvent (juce::MidiMessage::noteOff (it->drum ? drumChannel : s.outChannel, it->pitch), off);
+            if (s.recording && ! it->bass && ! it->drum) recordFifo.push ({ it->pitch, 0.0f, recBeat + (off - s0) * beatsPerSample, -1.0 });
+            if (! it->drum) activeFlags[(size_t) it->pitch].store (false, std::memory_order_relaxed);
             it = active.erase (it);
         }
         else ++it;
@@ -309,6 +310,14 @@ void ArpPlayer::advance (juce::MidiBuffer& out, int s0, int s1, double beatsPerS
                     const int off = juce::jlimit (s0, s1 - 1, (int) (sampleCursor + (b.start - p0) / rate));
                     noteOn (out, b.pitch + transpose, b.velocity, b.playedLength() / rate, off, s,
                             recBeat + (off - s0) * beatsPerSample, b.start, 0.0, true);
+                }
+            // drum track: channel 10, as written (never chorded, strummed, transposed or recorded)
+            for (const auto& d : c->drums)
+                if (d.start >= p0 - 1.0e-9 && d.start < p1 - 1.0e-9)
+                {
+                    const int off = juce::jlimit (s0, s1 - 1, (int) (sampleCursor + (d.start - p0) / rate));
+                    noteOn (out, d.pitch, d.velocity, d.playedLength() / rate, off, s,
+                            recBeat + (off - s0) * beatsPerSample, d.start, 0.0, false, true);
                 }
             const double consumed = p1 - p0;
             remaining -= consumed;

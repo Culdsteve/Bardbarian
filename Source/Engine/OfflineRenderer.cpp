@@ -14,6 +14,8 @@ juce::AudioBuffer<float> render (const Clip& clip, const SynthParams& sp, const 
     HybridSynth synth;
     synth.prepare (sr, block);
     synth.setParams (sp);
+    DrumKit drums;
+    if (! clip.drums.empty()) drums.prepare (sr, block);
     FxChain fx;
     fx.prepare (sr, block);
     ArpPlayer player;
@@ -58,6 +60,7 @@ juce::AudioBuffer<float> render (const Clip& clip, const SynthParams& sp, const 
         tmp.setSize (2, n, false, false, true);
         tmp.clear();
         synth.renderNextBlock (tmp, midi, 0, n);
+        if (! clip.drums.empty()) drums.render (tmp, midi, 0, n);
         fx.process (tmp, fp, clip.bpm, o.fxEnabled);
         for (int c = 0; c < 2; ++c) out.copyFrom (c, pos, tmp, c, 0, n);
     }
@@ -72,12 +75,30 @@ Clip bake (const Clip& clip, ArpPlayer::Settings st, int passes, double sr)
     // (no chord, no strum) so it stays a separate track.
     Clip melody = clip;
     melody.bass.clear();
+    melody.drums.clear();
     Clip out = bakeMelody (melody, st, passes, sr);
+    if (! clip.drums.empty())
+    {
+        // drums: as written, at real tempo (speed applied), once per pass
+        const double speed = juce::jlimit (0.0625, 8.0, st.speed);
+        const double passBeats = clip.lengthBeats / speed;
+        for (int pass = 0; pass < juce::jmax (1, passes); ++pass)
+            for (auto d : clip.drums)
+            {
+                d.start = d.start / speed + pass * passBeats;
+                d.length = d.length / speed;
+                d.gate = 1.0f;
+                d.selected = false;
+                out.drums.push_back (d);
+            }
+        out.sortNotes();
+    }
     if (! clip.bass.empty())
     {
         Clip b = clip;
         b.notes = clip.bass;
         b.bass.clear();
+        b.drums.clear();
         auto bs = st;
         bs.chordMode = false;
         bs.strumType = 0;
@@ -155,6 +176,8 @@ juce::AudioBuffer<float> renderDry (const Clip& baked, const SynthParams& sp, do
     HybridSynth synth;
     synth.prepare (sr, block);
     synth.setParams (sp);
+    DrumKit drums;
+    if (! baked.drums.empty()) drums.prepare (sr, block);
     ArpPlayer player;
     player.prepare (sr);
     auto c = baked;
@@ -174,6 +197,7 @@ juce::AudioBuffer<float> renderDry (const Clip& baked, const SynthParams& sp, do
         tmp.setSize (2, n, false, false, true);
         tmp.clear();
         synth.renderNextBlock (tmp, midi, 0, n);
+        if (! baked.drums.empty()) drums.render (tmp, midi, 0, n);
         for (int ch = 0; ch < 2; ++ch) out.copyFrom (ch, pos, tmp, ch, 0, n);
     }
     return out;

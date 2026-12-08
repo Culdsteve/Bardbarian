@@ -21,6 +21,12 @@ namespace Themes
         auto c = t.note.withRotatedHue (0.5f);
         return c.withSaturation (juce::jmax (0.55f, c.getSaturation())).withBrightness (juce::jmax (0.75f, c.getBrightness()));
     }
+    /** Drum hits: a third colour, a quarter turn away from the notes (and the bass). */
+    inline juce::Colour drumsColour (const Theme& t)
+    {
+        auto c = t.note.withRotatedHue (0.25f);
+        return c.withSaturation (juce::jmax (0.65f, c.getSaturation())).withBrightness (juce::jmax (0.85f, c.getBrightness()));
+    }
 }
 
 class FantasyLookAndFeel : public juce::LookAndFeel_V4

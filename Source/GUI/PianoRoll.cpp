@@ -239,6 +239,49 @@ void PianoRoll::paint (juce::Graphics& g)
             g.drawText ("BASS", ga.reduced (8, 4).removeFromBottom (14), juce::Justification::bottomLeft);
         }
 
+        // ---------------- drum strip (display only): one lane per drum used, along the bottom
+        if (! c.drums.empty())
+        {
+            static const std::pair<int, const char*> lanesAll[] = {
+                { 49, "Cymbal" }, { 52, "Tam-tam" }, { 56, "Anvil hi" }, { 54, "Anvil lo" }, { 40, "Snare acc" }, { 38, "Snare" },
+                { 48, "Tom hi" }, { 45, "Tom mid" }, { 43, "Tom lo-mid" }, { 47, "Tenor drum" }, { 41, "Tom lo" }, { 36, "Gran cassa" } };
+            std::vector<std::pair<int, const char*>> lanes;
+            for (auto& l : lanesAll)
+                for (auto& n : c.drums) if (n.pitch == l.first) { lanes.push_back (l); break; }
+            if (! lanes.empty())
+            {
+                const auto dc = Themes::drumsColour (t);
+                const float laneH = juce::jlimit (5.0f, 11.0f, (float) ga.getHeight() * 0.3f / (float) lanes.size());
+                auto strip = ga.toFloat().removeFromBottom (laneH * (float) lanes.size() + 4.0f);
+                g.setColour (t.bg.withAlpha (0.78f));
+                g.fillRect (strip);
+                g.setColour (dc.withAlpha (0.55f));
+                g.drawHorizontalLine ((int) strip.getY(), strip.getX(), strip.getRight());
+                for (size_t li = 0; li < lanes.size(); ++li)
+                {
+                    const float y = strip.getY() + 2.0f + laneH * (float) li;
+                    if (laneH >= 8.0f)
+                    {
+                        g.setColour (dc.withAlpha (0.45f));
+                        g.setFont (juce::Font (juce::FontOptions (laneH - 1.0f)));
+                        g.drawText (lanes[li].second, juce::Rectangle<float> (strip.getRight() - 80.0f, y, 74.0f, laneH), juce::Justification::centredRight);
+                    }
+                    for (auto& n : c.drums)
+                    {
+                        if (n.pitch != lanes[li].first) continue;
+                        const float x = beatToX (n.start);
+                        if (x < strip.getX() - 4 || x > strip.getRight()) continue;
+                        const float w = juce::jmax (3.0f, juce::jmin ((float) (n.length * ppb), laneH * 0.9f));
+                        g.setColour (dc.withMultipliedBrightness (0.55f + 0.5f * n.velocity));
+                        g.fillRoundedRectangle (juce::Rectangle<float> (x, y + 0.5f, w, laneH - 1.0f), 1.5f);
+                    }
+                }
+                g.setColour (dc);
+                g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+                g.drawText ("DRUMS", strip.reduced (8, 0).withHeight (14).translated (0, -15), juce::Justification::bottomLeft);
+            }
+        }
+
         // ---------------- notes
         for (auto& n : c.notes)
         {
@@ -282,6 +325,25 @@ void PianoRoll::paint (juce::Graphics& g)
             g.drawText (juce::String ("REC") + (proc.recLoop ? "  LOOP" : "") + (proc.recOverdub ? "  OVERDUB" : "")
                             + "  " + juce::String ((int) proc.getRecordPreview().size()) + " notes",
                         ga.reduced (8, 4), juce::Justification::topRight);
+        }
+
+        // ---------------- bar select: dim the other bars, outline the selected one
+        if (proc.getSelectedBar() >= 0)
+        {
+            double b0, b1;
+            Transforms::barRange (c, proc.getSelectedBar(), b0, b1);
+            const float x0 = beatToX (b0), x1 = beatToX (b1);
+            const auto gf = ga.toFloat();
+            g.setColour (juce::Colours::black.withAlpha (0.62f));
+            if (x0 > gf.getX()) g.fillRect (juce::Rectangle<float> (gf.getX(), gf.getY(), x0 - gf.getX(), gf.getHeight()));
+            if (x1 < gf.getRight()) g.fillRect (juce::Rectangle<float> (x1, gf.getY(), gf.getRight() - x1, gf.getHeight()));
+            g.setColour (t.accent.withAlpha (0.07f));
+            g.fillRect (juce::Rectangle<float> (x0, gf.getY(), x1 - x0, gf.getHeight()));
+            g.setColour (t.accent);
+            g.drawRect (juce::Rectangle<float> (x0, gf.getY(), x1 - x0, gf.getHeight()), 2.0f);
+            g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
+            g.drawText ("BAR " + juce::String (proc.getSelectedBar() + 1) + " SELECTED",
+                        juce::Rectangle<float> (x0 + 6, gf.getY() + 4, juce::jmax (120.0f, x1 - x0 - 12), 16), juce::Justification::topLeft);
         }
 
         // ---------------- playhead
@@ -827,6 +889,13 @@ void PianoRoll::mouseUp (const juce::MouseEvent&)
 
 void PianoRoll::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if (e.y < rulerH && e.x > keyW)   // bar ruler: select / deselect that bar
+    {
+        const auto& c = proc.getClip();
+        const int bar = (int) std::floor (xToBeat (e.x) / c.beatsPerBar());
+        if (bar >= 0 && bar < c.numBars() && onBarSelect) onBarSelect (bar);
+        return;
+    }
     if (tool != Tool::Select || e.y < headerH || e.x < keyW || e.y > gridArea().getBottom()) return;
     bool edge;
     beginGesture();

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Bardbarian VERSION 3.2.0 LANGUAGES C CXX)
+project(Bardbarian VERSION 3.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -74,6 +74,7 @@ set(BARD_ENGINE_SOURCES
     Source/Engine/Generator.cpp
     Source/Engine/Transforms.cpp
     Source/Engine/HybridSynth.cpp
+    Source/Engine/DrumKit.cpp
     Source/Engine/SynthPresets.cpp
     Source/Engine/Mixer.cpp
     Source/Engine/FxChain.cpp

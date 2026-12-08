@@ -96,6 +96,17 @@ public:
     void setBassOn (bool on);
     /** Rebuilds (or clears, when bass is off) the bass of `c` from its notes and progression. */
     void refreshBass (arp::Clip& c) const;
+    // ---- battle drums (Bardbarian 3.3): while on, every generated clip gets matching drums (Clip::drums)
+    bool isDrumsOn() const { return drumsOn; }
+    void setDrumsOn (bool on);
+    /** Rebuilds (or clears, when drums are off) the drums of `c` from its saga, section and melody. */
+    void refreshDrums (arp::Clip& c, juce::int64 seed = -1) const;   // -1 = the current seed
+
+    // ---- bar select: while a bar is selected (0-based; -1 = all), it is the only bar that changes
+    int getSelectedBar() const { return selectedBar; }
+    void setSelectedBar (int bar);
+    /** Runs a note transform on the selected bar only (or on the whole clip), as one undo step. */
+    void applyTransform (const std::function<void (arp::Clip&)>& fn);
 
     // ---- note length (index into Transforms::noteLengthNames(); 0 = Free)
     int getNoteLength() const { return noteLength; }
@@ -228,6 +239,7 @@ private:
         std::vector<std::shared_ptr<const arp::Clip>> retired;
         arp::ArpPlayer player;
         arp::HybridSynth synth;
+        arp::DrumKit drums;      // battle drums: channel 10 of the player's output
         arp::GenMode genMode = arp::GenMode::Arp;
         int genStyle = 0;
         int section = 1;   // Verse
@@ -252,6 +264,9 @@ private:
     void pushClipToAudio();
     arp::Clip postProcess (arp::Clip, juce::int64 seed, int noteLen = -1) const;   // -1 = current note length
     bool bassOn = false;
+    bool drumsOn = false;
+    int selectedBar = -1;
+    arp::Clip confine (arp::Clip) const;   // keeps everything but the selected bar from the current clip
     int noteLength = 0;
     void replaceCurrent (arp::Clip c);   // change without a new undo step
     void diceContext (arp::Clip&, juce::Random&) const;

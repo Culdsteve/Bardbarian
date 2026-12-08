@@ -188,6 +188,7 @@ void HybridSynth::renderNextBlock (juce::AudioBuffer<float>& out, const juce::Mi
             if (pos >= done + n) break;
             const int off = juce::jlimit (0, n - 1, pos - done);
             const auto m = meta.getMessage();
+            if (m.getChannel() == 10 && (m.isNoteOnOrOff())) continue;   // channel 10 = the drum track (DrumKit)
             if (m.isNoteOn())
             {
                 const float push = 0.75f + applied.marcato * 0.5f;

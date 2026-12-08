@@ -24,6 +24,7 @@ public:
 
     std::function<void (const juce::String&)> onHover;                 // info strip text
     std::function<void (int bar, int degree)> onChordLaneEdit;         // chord lane popup result
+    std::function<void (int bar)> onBarSelect;                         // double-click on a bar number
 
     void paint (juce::Graphics&) override;
     void resized() override;

@@ -35,7 +35,7 @@ struct SynthParams
 };
 
 /** One hand's orchestral section: a bard::OrchestraEngine with its notes routed to the layered
-    instruments. Call setParams() once per block; renderNextBlock() adds into the buffer. */
+    instruments. Note events on MIDI channel 10 are the drum track and are left to the DrumKit. Call setParams() once per block; renderNextBlock() adds into the buffer. */
 class HybridSynth
 {
 public:

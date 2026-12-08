@@ -2,6 +2,7 @@
 #include "ArpPlayer.h"
 #include "HybridSynth.h"
 #include "FxChain.h"
+#include "DrumKit.h"
 
 namespace arp
 {

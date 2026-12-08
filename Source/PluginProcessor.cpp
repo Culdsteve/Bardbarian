@@ -162,6 +162,7 @@ void BardbarianProcessor::prepareToPlay (double sr, int block)
     keyboardState.reset();
     auto& h = T;
     h.synth.prepare (sr, block);
+    h.drums.prepare (sr, block);
     h.player.prepare (sr);
     chainPlayer.prepare (sr);
     h.midi.ensureSize (16384);
@@ -258,6 +259,7 @@ void BardbarianProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         h.player.allNotesOff (h.midi, 0);
         chainPlayer.allNotesOff (h.midi, 0);
         h.synth.allNotesOff (0, false);
+        h.drums.allNotesOff();
     }
     if (! previewMidi.isEmpty()) h.midi.addEvents (previewMidi, 0, n, 0);
 
@@ -271,7 +273,12 @@ void BardbarianProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         {
             usedHosted = true;
             h.hostedMidi.clear();
-            if (sound) h.hostedMidi.addEvents (h.midi, 0, n, 0);
+            if (sound)
+                for (const auto meta : h.midi)   // the drum track (channel 10) stays on the built-in drums
+                {
+                    const auto m = meta.getMessage();
+                    if (! (m.getChannel() == DrumKit::channel && m.isNoteOnOrOff())) h.hostedMidi.addEvent (m, meta.samplePosition);
+                }
             const int ch = juce::jmax (2, h.hostBuffer.getNumChannels());
             if (h.hostBuffer.getNumSamples() < n || h.hostBuffer.getNumChannels() < ch)
                 h.hostBuffer.setSize (ch, n, false, false, true);
@@ -287,6 +294,7 @@ void BardbarianProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         h.synth.setParams (synthParamsSnapshot());
         h.synth.renderNextBlock (h.mixBuffer, h.midi, 0, n);
     }
+    h.drums.render (h.mixBuffer, h.midi, 0, n);   // always the built-in percussion, also with a hosted VST3
     if (sound)
         for (int c = 0; c < 2; ++c) buffer.addFrom (c, 0, h.mixBuffer, c, 0, n);
 
@@ -350,6 +358,7 @@ void BardbarianProcessor::commitClip (Clip c, bool pushUndo)
     auto& h = T;
     c.clampToLength();
     h.clip = std::move (c);
+    if (selectedBar >= h.clip.numBars()) selectedBar = -1;   // the selected bar no longer exists
     if (pushUndo)
     {
         if (h.historyIndex >= 0 && h.historyIndex < (int) h.history.size() && h.history[(size_t) h.historyIndex].sameContent (h.clip)
@@ -420,6 +429,7 @@ Clip BardbarianProcessor::postProcess (Clip c, juce::int64 seed, int noteLen) co
         Generator::applyLoopEnd (c, apvts.getRawParameterValue (IDs::loopEnd)->load() * c.beatsPerBar());
     Transforms::setNoteLength (c, noteLen < 0 ? noteLength : noteLen, false);
     refreshBass (c);
+    refreshDrums (c, seed);
     if (noteLen >= 0 && bassOn)
     {
         Clip b = c; b.notes = c.bass; b.bass.clear();
@@ -440,6 +450,20 @@ void BardbarianProcessor::refreshBass (Clip& c) const
     c.bass = b.notes;
 }
 
+void BardbarianProcessor::refreshDrums (Clip& c, juce::int64 seed) const
+{
+    c.drums.clear();
+    if (drumsOn) c.drums = Generator::makeDrums (c, seed >= 0 ? seed : T.seed);
+}
+
+void BardbarianProcessor::setDrumsOn (bool on)
+{
+    drumsOn = on;
+    Clip c = T.clip;
+    refreshDrums (c);
+    commitClip (c);
+}
+
 void BardbarianProcessor::setBassOn (bool on)
 {
     bassOn = on;
@@ -452,15 +476,32 @@ void BardbarianProcessor::setNoteLength (int index)
 {
     noteLength = juce::jlimit (0, Transforms::noteLengthNames().size() - 1, index);
     if (noteLength == 0) { sendChangeMessage(); return; }   // Free: leave the current notes alone
+    const int len = noteLength;
+    applyTransform ([len] (Clip& c) { Transforms::setNoteLength (c, len, true); });
+}
+
+Clip BardbarianProcessor::confine (Clip c) const
+{
+    return selectedBar >= 0 ? Transforms::mergeBar (T.clip, c, selectedBar) : c;
+}
+
+void BardbarianProcessor::setSelectedBar (int bar)
+{
+    selectedBar = bar >= 0 && bar < T.clip.numBars() ? bar : -1;
+    sendChangeMessage();
+}
+
+void BardbarianProcessor::applyTransform (const std::function<void (Clip&)>& fn)
+{
     Clip c = T.clip;
-    Transforms::setNoteLength (c, noteLength, true);
+    Transforms::applyInBar (c, selectedBar, fn);
     commitClip (c);
 }
 
 void BardbarianProcessor::generateNew (bool newSeed)
 {
     if (newSeed) T.seed = rng.nextInt64() & 0x7fffffff;
-    commitClip (postProcess (Generator::generate (T.clip, genParams()), T.seed), true);
+    commitClip (confine (postProcess (Generator::generate (T.clip, genParams()), T.seed)), true);
 }
 
 void BardbarianProcessor::regenerateFromKnobs()
@@ -468,7 +509,7 @@ void BardbarianProcessor::regenerateFromKnobs()
     // Same seed => density/range/length/rest changes reshape the current idea instead of replacing it.
     auto c = postProcess (Generator::generate (T.clip, genParams()), T.seed);
     c.name = T.clip.name;
-    commitClip (c, true);
+    commitClip (confine (c), true);
 }
 
 void BardbarianProcessor::setSection (int section, bool regenerate)
@@ -483,7 +524,8 @@ void BardbarianProcessor::makeVariation()
 {
     auto c = Generator::variation (T.clip, rng);
     refreshBass (c);
-    commitClip (c);
+    refreshDrums (c);
+    commitClip (confine (c));
 }
 
 void BardbarianProcessor::diceContext (Clip& c, juce::Random& r) const
@@ -527,7 +569,8 @@ void BardbarianProcessor::rollDice()
 {
     auto r = [this] (float lo, float hi) { return lo + rng.nextFloat() * (hi - lo); };
     Clip c = T.clip;
-    diceContext (c, rng);
+    const bool inBar = selectedBar >= 0;   // a selected bar: only its notes change, the clip's context stays
+    if (! inBar) diceContext (c, rng);
     const auto& sd = Generator::sagaDefaults (c.saga);
     if (! isLocked ("section")) T.section = rng.nextInt (Generator::sectionNames().size());
     if (! isLocked ("mode"))   T.genMode = rng.nextFloat() < 0.55f ? GenMode::Arp : GenMode::Motif;
@@ -537,25 +580,35 @@ void BardbarianProcessor::rollDice()
     if (! isLocked ("density")) setParamValue (apvts, IDs::density, r (0.25f, 0.9f));
     if (! isLocked ("range"))   setParamValue (apvts, IDs::range, r (0.1f, 0.8f));
     if (! isLocked ("rest"))    setParamValue (apvts, IDs::rest, rng.nextFloat() < 0.5f ? 0.0f : r (0.05f, 0.4f));
-    if (! isLocked ("speed"))
+    if (! isLocked ("speed") && ! inBar)
     {
         static const float speeds[] = { 1.0f, 1.0f, 1.0f, 1.0f, 0.5f, 2.0f };
         setParamValue (apvts, IDs::speed, speeds[rng.nextInt (6)]);
     }
-    if (! isLocked ("length"))
+    if (! isLocked ("length") && ! inBar)
     {
         static const int bars[] = { 2, 4, 4, 4, 8 };
         setParamValue (apvts, IDs::length, (float) bars[rng.nextInt (5)]);
     }
     if (! isLocked ("noteLength")) noteLength = rng.nextFloat() < 0.5f ? 0 : 1 + rng.nextInt (Transforms::noteLengthNames().size() - 1);
-    if (! isLocked ("chordType")) setParamValue (apvts, IDs::chordType, (float) rng.nextInt ((int) Theory::chordTypes().size()));
-    if (! isLocked ("instrument") && T.hosted == nullptr)
+    if (! isLocked ("chordType") && ! inBar) setParamValue (apvts, IDs::chordType, (float) rng.nextInt ((int) Theory::chordTypes().size()));
+    if (! isLocked ("instrument") && T.hosted == nullptr && ! inBar)
     {
         if (rng.nextFloat() < 0.5f) { if (auto* p = findFactoryPreset (sd.preset)) applySynthPreset (*p); }
         else randomSynthPreset();
     }
 
     regenPending.store (false); // we regenerate right now
+    if (inBar)
+    {
+        T.seed = rng.nextInt64() & 0x7fffffff;
+        Clip full = postProcess (Generator::generate (T.clip, genParams()), T.seed);
+        Transforms::selectAll (full, false);
+        if (! isLocked ("vel"))  Transforms::randomizeVelocities (full, rng);
+        if (! isLocked ("gate")) Transforms::randomizeGates (full, rng);
+        commitClip (confine (full), true);
+        return;
+    }
     T.clip = c;
     generateNew (true);
 
@@ -569,16 +622,12 @@ void BardbarianProcessor::rollDice()
 
 void BardbarianProcessor::randomizeVelocities()
 {
-    Clip c = T.clip;
-    Transforms::randomizeVelocities (c, rng);
-    commitClip (c);
+    applyTransform ([this] (Clip& c) { Transforms::randomizeVelocities (c, rng); });
 }
 
 void BardbarianProcessor::randomizeGates()
 {
-    Clip c = T.clip;
-    Transforms::randomizeGates (c, rng);
-    commitClip (c);
+    applyTransform ([this] (Clip& c) { Transforms::randomizeGates (c, rng); });
 }
 
 void BardbarianProcessor::parameterChanged (const juce::String& id, float)
@@ -952,6 +1001,7 @@ bool BardbarianProcessor::saveGeneratorTemplate (const juce::File& f)
     x.setProperty ("genStyle", T.genStyle, nullptr);
     x.setProperty ("section", T.section, nullptr);
     x.setProperty ("bassOn", bassOn, nullptr);
+    x.setProperty ("drumsOn", drumsOn, nullptr);
     x.setProperty ("noteLength", noteLength, nullptr);
     x.setProperty ("exportKey", exportKey, nullptr);
     x.setProperty ("exportOctave", exportOctave, nullptr);
@@ -990,6 +1040,7 @@ bool BardbarianProcessor::loadGeneratorTemplate (const juce::File& f)
     T.genStyle = juce::jlimit (0, Generator::stylesFor (T.genMode).size() - 1, (int) x.getProperty ("genStyle", T.genStyle));
     T.section = juce::jlimit (0, Generator::sectionNames().size() - 1, (int) x.getProperty ("section", T.section));
     bassOn = x.getProperty ("bassOn", bassOn);
+    drumsOn = x.getProperty ("drumsOn", drumsOn);
     noteLength = juce::jlimit (0, Transforms::noteLengthNames().size() - 1, (int) x.getProperty ("noteLength", noteLength));
     exportKey = juce::jlimit (-1, 11, (int) x.getProperty ("exportKey", exportKey));
     exportOctave = juce::jlimit (-2, 2, (int) x.getProperty ("exportOctave", exportOctave));
@@ -1038,6 +1089,7 @@ juce::ValueTree BardbarianProcessor::extraState() const
     v.setProperty ("exportKey", exportKey, nullptr);
     v.setProperty ("exportOctave", exportOctave, nullptr);
     v.setProperty ("bassOn", bassOn, nullptr);
+    v.setProperty ("drumsOn", drumsOn, nullptr);
     v.setProperty ("noteLength", noteLength, nullptr);
     juce::StringArray lk;
     for (auto& kv : locks) if (kv.second) lk.add (kv.first);
@@ -1083,6 +1135,7 @@ void BardbarianProcessor::restoreExtraState (const juce::ValueTree& v)
     exportKey = juce::jlimit (-1, 11, (int) v.getProperty ("exportKey", -1));
     exportOctave = juce::jlimit (-2, 2, (int) v.getProperty ("exportOctave", 0));
     bassOn = v.getProperty ("bassOn", false);
+    drumsOn = v.getProperty ("drumsOn", false);
     noteLength = juce::jlimit (0, Transforms::noteLengthNames().size() - 1, (int) v.getProperty ("noteLength", 0));
     locks.clear();
     for (auto& k : juce::StringArray::fromTokens (v.getProperty ("locks", "").toString(), ",", ""))
@@ -1163,7 +1216,7 @@ juce::String BardbarianProcessor::exportBaseName() const { return exportBaseName
 
 bool BardbarianProcessor::exportClipMidi (const Clip& c, const juce::File& f) const
 {
-    // melody file + "<name> Bass.mid" when the clip has a bass
+    // melody file + "<name> Bass.mid" when the clip has a bass, "<name> Drums.mid" when it has drums
     return ! ClipIO::writeMidiWithBass (bakeForExport (c, 1), f).isEmpty();
 }
 
@@ -1175,6 +1228,7 @@ juce::StringArray BardbarianProcessor::writeTempMidiForDrag (const Clip& c) cons
     dir.createDirectory();
     auto f = dir.getChildFile (ClipIO::safeFileName (exportBaseName (c)) + ".mid");
     ClipIO::bassFileFor (f).deleteFile();
+    ClipIO::drumsFileFor (f).deleteFile();
     juce::StringArray paths;
     for (auto& w : ClipIO::writeMidiWithBass (bakeForExport (c, 1), f)) paths.add (w.getFullPathName());
     return paths;
@@ -1224,9 +1278,21 @@ juce::AudioBuffer<float> BardbarianProcessor::renderAudio (const Clip& baked, do
 {
     const double sr = getSampleRate() > 0 ? getSampleRate() : 44100.0;
     std::vector<juce::AudioBuffer<float>> parts;
-    if (T.hosted != nullptr) parts.push_back (renderHostedPart (baked, sr, tail));
+    if (T.hosted != nullptr)
+    {
+        Clip melodic = baked;
+        melodic.drums.clear();
+        parts.push_back (renderHostedPart (melodic, sr, tail));
+        if (! baked.drums.empty())   // the drums always play on the built-in percussion
+        {
+            Clip d = baked;
+            d.notes.clear();
+            d.bass.clear();
+            parts.push_back (OfflineRenderer::renderDry (d, synthParamsSnapshot(), sr, tail));
+        }
+    }
     else parts.push_back (OfflineRenderer::renderDry (baked, synthParamsSnapshot(), sr, tail));
-    auto mix = OfflineRenderer::mixAndMaster (parts, { 0.0f }, fxParamsSnapshot(), baked.bpm, sr,
+    auto mix = OfflineRenderer::mixAndMaster (parts, { 0.0f, 0.0f }, fxParamsSnapshot(), baked.bpm, sr,
                                               apvts.getRawParameterValue (IDs::fx)->load() > 0.5f);
     // With the mixer on, its limiter already sets the final level; otherwise normalise.
     if (apvts.getRawParameterValue ("fx_mxOn")->load() < 0.5f) OfflineRenderer::normalise (mix, -1.0f);
@@ -1279,7 +1345,8 @@ juce::String BardbarianProcessor::exportItem (const Clip& item, const juce::File
     // one unique stem for every file type of this item
     juce::String stem = base;
     for (int i = 2; folder.getChildFile (stem + ".mid").exists() || folder.getChildFile (stem + ".mp3").exists()
-                    || folder.getChildFile (stem + ".wav").exists() || folder.getChildFile (stem + " Bass.mid").exists(); ++i)
+                    || folder.getChildFile (stem + ".wav").exists() || folder.getChildFile (stem + " Bass.mid").exists()
+                    || folder.getChildFile (stem + " Drums.mid").exists(); ++i)
         stem = base + " (" + juce::String (i) + ")";
     bool ok = true;
     if (midi) ok = ! ClipIO::writeMidiWithBass (baked, folder.getChildFile (stem + ".mid")).isEmpty() && ok;
@@ -1296,10 +1363,7 @@ juce::String BardbarianProcessor::exportItem (const Clip& item, const juce::File
 // ============================================================================ editing / import / mixer
 void BardbarianProcessor::clearAll()
 {
-    auto c = T.clip;
-    c.notes.clear();
-    c.bass.clear();
-    commitClip (c);
+    applyTransform ([] (Clip& c) { c.notes.clear(); c.bass.clear(); c.drums.clear(); });
 }
 
 bool BardbarianProcessor::importMidi (const juce::File& f, juce::String& error)
@@ -1318,6 +1382,7 @@ bool BardbarianProcessor::importMidi (const juce::File& f, juce::String& error)
     c.lengthBeats = juce::jlimit (c.beatsPerBar(), c.beatsPerBar() * 64.0, imported.lengthBeats);
     c.clampToLength();
     refreshBass (c);
+    refreshDrums (c);
     commitClip (c);
     return true;
 }

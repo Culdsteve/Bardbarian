@@ -64,6 +64,13 @@ namespace Generator
         on the beats where the melody has an onset. Kept under the melody. Deterministic. */
     std::vector<Note> makeBass (const Clip&);
 
+    /** Battle drums and percussion that match the clip (pitches are bard::perc keys, played on MIDI
+        channel 10): one groove per saga built on the clip's metric groups, shaped by its section
+        (Intro crescendo, Pre-Chorus tom fill, Chorus snare + cymbals, Bridge half-time, Breakdown almost
+        silent, Build-Up snare roll, Climax everything, Ending one final hit), with toms on the melody's
+        strong onsets; a sparse melody thins the groove. Deterministic for a seed. */
+    std::vector<Note> makeDrums (const Clip&, juce::int64 seed);
+
     /** Remove notes at random (0..1). Seeded: a higher amount removes a superset of the notes. */
     void applyRests (Clip&, float amount, juce::int64 seed);
     /** Delete notes that start in the last `beats` of the clip so FX tails can ring out. */

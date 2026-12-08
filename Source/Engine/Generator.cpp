@@ -912,6 +912,202 @@ std::vector<Note> makeBass (const Clip& c)
     return out;
 }
 
+std::vector<Note> makeDrums (const Clip& c, juce::int64 seed)
+{
+    namespace pk = bard::perc;
+    std::vector<Note> out;
+    if (c.lengthBeats <= 0) return out;
+    juce::Random rnd (seed * 7919 + 1234);
+    const double bpb = c.beatsPerBar();
+    const int bars = c.numBars();
+    const int saga = juce::jlimit (0, 6, c.saga);
+    const int sec = c.section;
+
+    // metric group starts of one (pair) bar, in beats
+    std::vector<double> groups;
+    {
+        double t = 0;
+        for (int g : Theory::groupsInEighths (c.sig)) { groups.push_back (t); t += g * 0.5; }
+        if (groups.empty()) groups.push_back (0.0);
+    }
+    const int G = (int) groups.size();
+
+    // the melody: how busy it is, and its strong onsets (accents / group starts)
+    const double melodyRate = (double) c.notes.size() / juce::jmax (1.0, c.lengthBeats);
+    const bool sparse = melodyRate < 0.75;
+    std::vector<Note> strong;
+    {
+        double lastStart = -1.0;
+        for (auto& n : c.notes)
+        {
+            if (std::abs (n.start - lastStart) < 1.0e-6) continue;   // one per chord
+            lastStart = n.start;
+            const double inBar = std::fmod (n.start, bpb);
+            bool onGroup = false;
+            for (auto gs : groups) onGroup |= std::abs (inBar - gs) < 0.02;
+            if (n.velocity >= 0.78f || onGroup) strong.push_back (n);
+        }
+    }
+    auto tomForPitch = [] (int p) { return p < 55 ? pk::TomLow : p < 62 ? pk::TomLowMid : p < 69 ? pk::TomMid : pk::TomHigh; };
+
+    for (int bar = 0; bar < bars; ++bar)
+    {
+        const double b0 = bar * bpb, b1 = juce::jmin (c.lengthBeats, b0 + bpb);
+        if (b1 <= b0 + 1.0e-9) break;
+        const float progress = bars > 1 ? (float) bar / (float) (bars - 1) : 1.0f;
+        const bool lastBar = bar == bars - 1;
+        std::vector<Note> hits;
+        auto hit = [&] (int key, double at, float vel, double len = 0.5)
+        {
+            if (at < b0 - 1.0e-9 || at >= b1 - 1.0e-9) return;
+            Note n;
+            n.pitch = key; n.start = at; n.length = juce::jmax (1.0 / 16.0, juce::jmin (len, c.lengthBeats - at));
+            n.velocity = juce::jlimit (0.08f, 1.0f, vel + (rnd.nextFloat() - 0.5f) * 0.06f);
+            hits.push_back (n);
+        };
+        auto tomsOnMelody = [&] (float vel)
+        {
+            for (auto& n : strong)
+                if (n.start >= b0 - 1.0e-9 && n.start < b1 - 1.0e-9) hit (tomForPitch (n.pitch), n.start, vel * (0.75f + 0.3f * n.velocity));
+        };
+
+        // ---------------- the saga's groove
+        if (sec == SectionEnding && lastBar) { /* only the final hit, below */ }
+        else if (sec == SectionBuildUp)
+        {
+            // a snare roll that gets denser and louder towards the end of the clip
+            const double step = progress < 0.25f ? 1.0 : progress < 0.5f ? 0.5 : progress < 0.8f ? 0.25 : 0.125;
+            int k = 0;
+            for (double t = b0; t < b1 - 1.0e-6; t += step, ++k)
+            {
+                const float within = (float) ((t - b0) / (b1 - b0));
+                const float v = 0.3f + 0.65f * ((float) bar + within) / (float) bars;
+                hit (k == 0 ? pk::SnareAccent : pk::Snare, t, v, step);
+            }
+            hit (pk::GranCassa, b0, 0.45f + 0.5f * progress);
+            if (lastBar) hit (pk::Cymbal, b1 - 0.5, 0.9f);
+        }
+        else if (sec == SectionBreakdown)
+        {
+            // almost silent: a soft gran cassa every other bar, a faint tam-tam at the start
+            if (bar % 2 == 0) hit (pk::GranCassa, b0, 0.32f, 2.0);
+            if (bar == 0) hit (pk::TamTam, b0, 0.22f, 4.0);
+        }
+        else
+        {
+            for (int gi = 0; gi < G; ++gi)
+            {
+                const double gs = b0 + groups[(size_t) gi];
+                const double ge = b0 + (gi + 1 < G ? groups[(size_t) gi + 1] : bpb);
+                const bool down = gi == 0;
+                switch (saga)
+                {
+                    case 0:   // Forge March: gran cassa + tenor drum on the groups, snare pick-ups, anvil hammer
+                        if (gi % 2 == 0) hit (pk::GranCassa, gs, down ? 0.9f : 0.72f);
+                        hit (pk::TenorDrum, gs, down ? 0.75f : 0.6f);
+                        if (ge - gs >= 1.0 - 1.0e-6) { hit (pk::Snare, ge - 0.5, 0.42f); hit (pk::Snare, ge - 0.25, 0.5f); }
+                        if (gi == G - 1) hit (pk::AnvilLow, gs, 0.6f);
+                        break;
+                    case 1:   // Wheel of Toil: driving anvil ostinato over gran cassa
+                        for (double t = gs; t < ge - 1.0e-6; t += 0.5)
+                            hit (t == gs ? pk::AnvilHigh : pk::AnvilLow, t, t == gs ? 0.7f : 0.45f, 0.25);
+                        if (gi == 0 || gi == G / 2) hit (pk::GranCassa, gs, 0.82f);
+                        break;
+                    case 2:   // Riders of Wrath: slow doom
+                        if (down) { hit (pk::GranCassa, gs, 0.92f, 2.0); if (bar % 2 == 0) hit (pk::TamTam, gs, 0.55f, 4.0); }
+                        else if (gi == G / 2) hit (pk::GranCassa, gs, 0.7f, 2.0);
+                        if (gi == G - 1) hit (pk::TomLow, gs, 0.62f);
+                        break;
+                    case 3:   // Steel Fanfare: snare rolls into the downbeats, cymbal crashes
+                        if (down) { hit (pk::GranCassa, gs, 0.88f); if (bar % 2 == 0) hit (pk::Cymbal, gs, 0.7f, 2.0); }
+                        else hit (gi % 2 == 1 ? pk::TomMid : pk::TomHigh, gs, 0.6f);
+                        if (gi == G - 1)
+                            for (double t = gs; t < ge - 1.0e-6; t += 0.125)
+                                hit (pk::Snare, t, 0.35f + 0.4f * (float) ((t - gs) / juce::jmax (0.125, ge - gs)), 0.125);
+                        break;
+                    case 4:   // Tender Oath: very soft, sparse low tom
+                        if (down) hit (pk::TomLow, gs, 0.3f, 1.0);
+                        else if (gi == G / 2 && rnd.nextFloat() < 0.5f) hit (pk::TomLow, gs, 0.22f, 1.0);
+                        break;
+                    case 5:   // Funeral Pyre: funeral toll
+                        if (down) { hit (pk::GranCassa, gs, 0.8f, 2.0); if (bar % 2 == 0) hit (pk::TamTam, gs, 0.5f, 4.0); }
+                        else if (gi == G / 2) hit (pk::TomLow, gs, 0.4f, 1.0);
+                        break;
+                    default:  // Hyborian Battle: taiko toms on the melody, accented snares
+                        hit (pk::GranCassa, gs, down ? 0.92f : 0.7f);
+                        if (gi % 2 == 1) hit (pk::SnareAccent, gs, 0.72f);
+                        break;
+                }
+            }
+            if (saga == 6) tomsOnMelody (0.7f);
+            else if (saga != 4 && saga != 5) tomsOnMelody (0.42f);   // toms follow the melody's strong onsets
+
+            // ---------------- section shaping
+            if (sec == SectionChorus || sec == SectionClimax)
+            {
+                for (double t = b0; t < b1 - 1.0e-6; t += 0.5) hit (pk::Snare, t, 0.38f, 0.25);
+                hit (pk::Cymbal, b0, 0.72f, 2.0);
+            }
+            if (sec == SectionClimax) tomsOnMelody (0.85f);
+            if (sec == SectionBridge)   // half time: only the downbeat and the middle group
+                hits.erase (std::remove_if (hits.begin(), hits.end(), [&] (const Note& n)
+                {
+                    const double in = n.start - b0;
+                    return std::abs (in) > 1.0e-6 && std::abs (in - groups[(size_t) (G / 2)]) > 1.0e-6;
+                }), hits.end());
+            if (sparse && sec != SectionClimax)   // a sparse melody thins the groove
+                hits.erase (std::remove_if (hits.begin(), hits.end(), [&] (const Note& n)
+                {
+                    return n.velocity < 0.5f && std::abs (n.start - b0) > 1.0e-6 && rnd.nextFloat() < 0.5f;
+                }), hits.end());
+            if (sec == SectionPreChorus && lastBar)
+            {
+                // tom fill over the last group: high to low in sixteenths
+                const double fs = b0 + groups.back();
+                hits.erase (std::remove_if (hits.begin(), hits.end(), [fs] (const Note& n) { return n.start >= fs - 1.0e-6; }), hits.end());
+                static const int fill[] = { pk::TomHigh, pk::TomHigh, pk::TomMid, pk::TomMid, pk::TomLowMid, pk::TomLowMid, pk::TomLow, pk::TomLow };
+                int k = 0;
+                for (double t = fs; t < b1 - 1.0e-6; t += 0.25, ++k) hit (fill[juce::jmin (7, k)], t, 0.55f + 0.04f * (float) k, 0.25);
+            }
+            if (sec == SectionIntro)   // starts sparse, crescendos
+            {
+                const float scale = 0.4f + 0.6f * progress;
+                if (progress < 0.5f)
+                    hits.erase (std::remove_if (hits.begin(), hits.end(), [&] (const Note& n)
+                    {
+                        return n.pitch != pk::GranCassa && n.pitch != pk::TomLow && n.pitch != pk::TamTam;
+                    }), hits.end());
+                for (auto& n : hits) n.velocity = juce::jlimit (0.08f, 1.0f, n.velocity * scale);
+            }
+            if (sec == SectionEnding)   // winding down before the final hit
+                for (auto& n : hits) n.velocity *= 0.85f;
+        }
+
+        if (sec == SectionEnding && lastBar)
+        {
+            // one huge final hit with the held final chord: gran cassa + cymbal + tam-tam
+            double at = b0;
+            for (auto& n : c.notes) if (n.start >= b0 - 1.0e-9 && n.start < b1 - 1.0e-9) at = juce::jmax (at, n.start);
+            hit (pk::GranCassa, at, 1.0f, b1 - at);
+            hit (pk::Cymbal, at, 1.0f, b1 - at);
+            hit (pk::TamTam, at, 1.0f, b1 - at);
+            for (auto& n : hits) n.velocity = 1.0f;
+        }
+        out.insert (out.end(), hits.begin(), hits.end());
+    }
+
+    // one hit per drum and time (the loudest wins)
+    std::stable_sort (out.begin(), out.end(), [] (const Note& a, const Note& b)
+    {
+        return a.start < b.start - 1.0e-9 || (std::abs (a.start - b.start) <= 1.0e-9 && (a.pitch < b.pitch || (a.pitch == b.pitch && a.velocity > b.velocity)));
+    });
+    out.erase (std::unique (out.begin(), out.end(), [] (const Note& a, const Note& b)
+    {
+        return a.pitch == b.pitch && std::abs (a.start - b.start) <= 1.0e-9;
+    }), out.end());
+    return out;
+}
+
 void applyRests (Clip& c, float amount, juce::int64 seed)
 {
     amount = juce::jlimit (0.0f, 1.0f, amount);

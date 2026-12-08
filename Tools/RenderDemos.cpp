@@ -579,6 +579,177 @@ static int selfTest()
         check (f.notes == c.notes, "note length Free leaves the notes alone");
     }
 
+    // ---- 3.3 bar select
+    {
+        Clip ctx; Generator::applySaga (ctx, 0);
+        GenParams g; g.seed = 41; g.lengthBars = 4; g.density = 0.7f;
+        auto a = Generator::generate (ctx, g);
+        a.bass = Generator::makeBass (a); a.drums = Generator::makeDrums (a, 41);
+        g.seed = 42;
+        auto b = Generator::generate (ctx, g);
+        b.bass = Generator::makeBass (b); b.drums = Generator::makeDrums (b, 42);
+        const int bar = 2;
+        double b0, b1; Transforms::barRange (a, bar, b0, b1);
+        auto outside = [&] (const std::vector<Note>& v)
+        {
+            std::vector<Note> o;
+            for (auto& n : v) if (n.start < b0 - 1.0e-9 || n.start >= b1 - 1.0e-9) o.push_back (n);
+            return o;
+        };
+        auto inside = [&] (const std::vector<Note>& v)
+        {
+            std::vector<Note> o;
+            for (auto& n : v) if (n.start >= b0 - 1.0e-9 && n.start < b1 - 1.0e-9) o.push_back (n);
+            return o;
+        };
+        auto m = Transforms::mergeBar (a, b, bar);
+        check (outside (m.notes) == outside (a.notes) && outside (m.bass) == outside (a.bass) && outside (m.drums) == outside (a.drums),
+               "bar merge leaves every other bar untouched (melody, bass and drums)");
+        bool inB = ! inside (m.notes).empty() && inside (m.notes).size() == inside (b.notes).size() && inside (m.drums).size() == inside (b.drums).size();
+        for (auto& n : inside (m.notes)) inB &= n.start + n.length <= b1 + 1.0e-9;
+        check (inB, "bar merge takes the new bar's notes and drums, cut at the bar line");
+        check (Transforms::mergeBar (a, b, -1).notes == b.notes, "no bar selected: the whole clip changes");
+        auto t = a;
+        Transforms::applyInBar (t, bar, [] (Clip& c) { Transforms::moveTime (c, 3); });
+        bool wrapped = outside (t.notes) == outside (a.notes) && inside (t.notes).size() == inside (a.notes).size() && t.drums == a.drums;
+        for (auto& n : inside (t.notes)) wrapped &= n.start >= b0 - 1.0e-9 && n.start < b1;
+        check (wrapped, "arrows inside a bar wrap inside the bar, other bars (and the drums) untouched");
+        auto q = a;
+        Transforms::applyInBar (q, 0, [] (Clip& c) { c.notes.clear(); c.bass.clear(); c.drums.clear(); });
+        double c0, c1; Transforms::barRange (a, 0, c0, c1);
+        bool cleared = true;
+        for (auto* v : { &q.notes, &q.bass, &q.drums }) for (auto& n : *v) cleared &= n.start >= c1 - 1.0e-9;
+        check (cleared && q.notes.size() < a.notes.size() && q.drums.size() < a.drums.size(), "Clear in bar 1 empties only bar 1");
+    }
+    // ---- 3.3 battle drums
+    {
+        static const int kit[] = { 36, 38, 40, 41, 43, 45, 47, 48, 49, 52, 54, 56 };
+        auto sagaClip = [] (int saga, int section, juce::int64 seed)
+        {
+            Clip ctx; Generator::applySaga (ctx, saga);
+            const auto& sd = Generator::sagaDefaults (saga);
+            GenParams g; g.mode = sd.mode; g.style = sd.style; g.density = sd.density; g.seed = seed; g.lengthBars = 4; g.section = section;
+            return Generator::generate (ctx, g);
+        };
+        bool inKit = true, everySaga = true, det = true;
+        std::vector<std::vector<Note>> per;
+        for (int saga = 0; saga < Generator::sagaNames().size(); ++saga)
+        {
+            auto c = sagaClip (saga, Generator::SectionVerse, 300 + saga);
+            auto d = Generator::makeDrums (c, 7);
+            everySaga &= ! d.empty();
+            det &= d == Generator::makeDrums (c, 7);
+            for (auto& n : d) inKit &= std::find (std::begin (kit), std::end (kit), n.pitch) != std::end (kit) && n.start < c.lengthBeats;
+            per.push_back (d);
+        }
+        check (everySaga && inKit, "drums: every saga gets a groove on the orchestra's percussion keys");
+        check (det, "drums: deterministic for a seed");
+        auto has = [] (const std::vector<Note>& d, int p) { for (auto& n : d) if (n.pitch == p) return true; return false; };
+        auto maxVel = [] (const std::vector<Note>& d) { float v = 0; for (auto& n : d) v = juce::jmax (v, n.velocity); return v; };
+        check (has (per[1], 56) && has (per[1], 54) && has (per[2], 52) && has (per[0], 47) && maxVel (per[4]) < 0.45f,
+               "drums follow the saga: Wheel of Toil anvils, Riders tam-tam, Forge March tenor drum, Tender Oath soft");
+        // sections
+        auto c = sagaClip (0, Generator::SectionEnding, 77);
+        auto end = Generator::makeDrums (c, 3);
+        const double lastBar = (c.numBars() - 1) * c.beatsPerBar();
+        std::vector<Note> fin;
+        for (auto& n : end) if (n.start >= lastBar - 1.0e-9) fin.push_back (n);
+        bool oneHit = fin.size() == 3;
+        for (auto& n : fin) oneHit &= std::abs (n.start - fin[0].start) < 1.0e-9 && n.velocity >= 0.99f && (n.pitch == 36 || n.pitch == 49 || n.pitch == 52);
+        check (oneHit, "drums: the Ending closes on one huge gran cassa + cymbal + tam-tam hit");
+        auto bu = sagaClip (3, Generator::SectionBuildUp, 88);
+        auto roll = Generator::makeDrums (bu, 3);
+        const double bpb = bu.beatsPerBar();
+        int nFirst = 0, nLast = 0; float vFirst = 0, vLast = 0;
+        for (auto& n : roll)
+        {
+            if (n.start < bpb) { ++nFirst; vFirst += n.velocity; }
+            if (n.start >= (bu.numBars() - 1) * bpb) { ++nLast; vLast += n.velocity; }
+        }
+        check (nLast > nFirst * 2 && vLast / juce::jmax (1, nLast) > vFirst / juce::jmax (1, nFirst) + 0.2f,
+               "drums: the Build-Up snare roll gets denser and louder");
+        auto verse = Generator::makeDrums (sagaClip (6, Generator::SectionVerse, 99), 3);
+        auto brk = Generator::makeDrums (sagaClip (6, Generator::SectionBreakdown, 99), 3);
+        auto cho = Generator::makeDrums (sagaClip (6, Generator::SectionChorus, 99), 3);
+        check (brk.size() * 4 < verse.size() && cho.size() > verse.size() && has (cho, 49),
+               "drums: Breakdown almost silent, Chorus adds snares and cymbals");
+
+        // playback: channel 10, every hit once, never recorded, never chorded or transposed
+        auto pc = sagaClip (6, Generator::SectionVerse, 99);
+        pc.drums = verse;
+        pc.bpm = 160;
+        ArpPlayer p; p.prepare (48000); p.setClip (std::make_shared<Clip> (pc));
+        ArpPlayer::Settings st; st.transportPlaying = true; st.recording = true; st.loop = false;
+        st.chordMode = true; st.chordType = chordByName ("Major"); st.octave = 1;
+        juce::MidiBuffer mb;
+        int drumOns = 0, wrongPitch = 0, recDrums = 0;
+        const int blocks = (int) (pc.lengthBeats * 60.0 / pc.bpm * 48000.0 / 512.0) + 40;
+        for (int b = 0; b < blocks; ++b)
+        {
+            mb.clear();
+            p.process (mb, 512, pc.bpm, st);
+            for (auto meta : mb)
+            {
+                auto msg = meta.getMessage();
+                if (msg.isNoteOn() && msg.getChannel() == 10)
+                {
+                    ++drumOns;
+                    if (std::find (std::begin (kit), std::end (kit), msg.getNoteNumber()) == std::end (kit)) ++wrongPitch;
+                }
+            }
+        }
+        p.recordFifo.drain ([&] (const RecEvent& e) { if (e.velocity > 0) ++recDrums; });
+        {
+            // the same clip without drums records exactly as many notes
+            auto nd = pc; nd.drums.clear();
+            ArpPlayer p2; p2.prepare (48000); p2.setClip (std::make_shared<Clip> (nd));
+            for (int b = 0; b < blocks; ++b) { mb.clear(); p2.process (mb, 512, nd.bpm, st); }
+            p2.recordFifo.drain ([&] (const RecEvent& e) { if (e.velocity > 0) --recDrums; });
+        }
+        check (drumOns == (int) pc.drums.size() && wrongPitch == 0, "drums: every hit plays once on MIDI channel 10, untransposed, unchorded");
+        check (recDrums == 0, "drums: never recorded");
+
+        // bake + export
+        auto baked = OfflineRenderer::bake (pc, ArpPlayer::Settings(), 2);
+        check (baked.drums.size() == 2 * pc.drums.size(), "bake: drums stay a separate track (once per pass)");
+        auto up = baked; Transforms::transposeForExport (up, 4, 1);
+        check (up.drums == baked.drums, "export key / octave leave the drums alone");
+        auto ch = Transforms::chain ({ pc, pc }, { 1, 1 });
+        check (ch.drums.size() == 2 * pc.drums.size(), "pattern chain carries the drums");
+        auto back = Clip::fromValueTree (pc.toValueTree());
+        check (back.drums == pc.drums, "clip state keeps the drum track");
+        pc.name = "Moonlit Glade"; pc.section = (int) Generator::SectionVerse;
+        pc.bass = Generator::makeBass (pc);
+        auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("bard-drums-test");
+        dir.deleteRecursively(); dir.createDirectory();
+        auto f = dir.getChildFile (ClipIO::exportBaseName (pc) + ".mid");
+        auto files = ClipIO::writeMidiWithBass (pc, f);
+        check (files.size() == 3 && files[2].getFileName() == ClipIO::exportBaseName (pc) + " Drums.mid", "MIDI export: melody + \"... Bass.mid\" + \"... Drums.mid\"");
+        int n10 = 0, other = 0;
+        {
+            juce::FileInputStream in (files[juce::jmin (2, files.size() - 1)]);
+            juce::MidiFile mf;
+            if (in.openedOk() && mf.readFrom (in))
+                for (auto* ev : *mf.getTrack (0)) if (ev->message.isNoteOn()) (ev->message.getChannel() == 10 ? n10 : other)++;
+        }
+        check (n10 == (int) pc.drums.size() && other == 0, "drums MIDI file: every hit, on channel 10");
+        dir.deleteRecursively();
+
+        // the drum kit sounds
+        Clip only = pc; only.notes.clear(); only.bass.clear();
+        auto sp = defaultsOf (SynthParams::descriptors());
+        auto audio = OfflineRenderer::renderDry (only, sp, 44100.0, 2.0);
+        const float peak = audio.getMagnitude (0, audio.getNumSamples());
+        bool finite = true;
+        for (int i = 0; i < audio.getNumSamples(); i += 7) finite &= std::isfinite (audio.getSample (0, i));
+        check (peak > 0.01f && finite, "drum kit renders audible, finite sound (also without melody)");
+        Clip melodyOnly = pc; melodyOnly.drums.clear(); melodyOnly.notes.clear(); melodyOnly.bass.clear();
+        melodyOnly.notes = { { 40, 0.0, 1.0, 0.9f } };
+        Clip asDrumCh = melodyOnly; asDrumCh.notes.clear();
+        auto silent = OfflineRenderer::renderDry (asDrumCh, sp, 44100.0, 1.0);
+        check (silent.getMagnitude (0, silent.getNumSamples()) < 1.0e-4f, "no drums, no notes: silence");
+    }
+
     std::cout << (failures == 0 ? "All self-tests passed\n" : "Self-tests FAILED\n");
     return failures == 0 ? 0 : 1;
 }
@@ -696,6 +867,82 @@ int main (int argc, char** argv)
               << Generator::sagaDefaults (0).preset << " | Motif / Horn Call | " << Theory::keyNames()[chain.key] << " "
               << Theory::scales()[(size_t) chain.scaleIndex].name << ", " << Theory::timeSigName (chain.sig) << " | " << (int) chain.bpm
               << " | Demos 1–3 chained in the Patterns tab and exported as one file |\n";
+    }
+    if (forge.size() == 3) ++num;
+
+    // ---- 3.3: battle drums on every saga (with bass), and a bar-select variation
+    struct DrumDemo { const char* title; int saga; int section; juce::int64 seed; int barVar; const char* mixer; const char* feature; };
+    const std::vector<DrumDemo> drumDemos {
+        { "Forge March + drums: Chorus",      0, Generator::SectionChorus,    1301, -1, "Battle Master", "Drums: war march (gran cassa + tenor drum on 3+3+2+2+2, snare pick-ups, anvil) + Chorus snares and cymbals, + Bass" },
+        { "Wheel of Toil + drums: Verse",     1, Generator::SectionVerse,     1302, -1, "Battle Master", "Drums: driving anvil ostinato over gran cassa, + Bass" },
+        { "Riders of Wrath + drums: Intro",   2, Generator::SectionIntro,     1303, -1, "Thunder Hall",  "Drums: slow doom (gran cassa, tam-tam, low toms), Intro crescendo, + Bass" },
+        { "Steel Fanfare + drums: Build-Up",  3, Generator::SectionBuildUp,   1304, -1, "Battle Master", "Drums: Build-Up snare roll, denser and louder to the cymbal, + Bass" },
+        { "Tender Oath + drums: Verse",       4, Generator::SectionVerse,     1305, -1, "Thunder Hall",  "Drums: very soft, sparse low tom, + Bass" },
+        { "Funeral Pyre + drums: Ending",     5, Generator::SectionEnding,    1306, -1, "Thunder Hall",  "Drums: funeral toll, closing on one huge gran cassa + cymbal + tam-tam hit, + Bass" },
+        { "Hyborian Battle + drums: Climax",  6, Generator::SectionClimax,    1307, -1, "Battle Master", "Drums: taiko toms on the melody, accented snares, Climax everything, + Bass" },
+        { "Bar select: bar 3 re-rolled",      0, Generator::SectionVerse,     1308,  2, "Battle Master", "Bar select: the Forge March Verse with only bar 3 re-generated by the dice (melody, bass and drums); bars 1, 2, 4 unchanged" },
+    };
+    for (auto& d : drumDemos)
+    {
+        const auto& sd = Generator::sagaDefaults (d.saga);
+        Clip ctx;
+        Generator::applySaga (ctx, d.saga);
+        GenParams gp;
+        gp.mode = sd.mode; gp.style = sd.style; gp.density = sd.density; gp.range = 0.4f; gp.lengthBars = 4; gp.seed = d.seed; gp.section = d.section;
+        auto clip = Generator::generate (ctx, gp);
+        if (d.section != Generator::SectionEnding) Generator::applyLoopEnd (clip, 0.125 * clip.beatsPerBar());
+        clip.bass = Generator::makeBass (clip);
+        clip.drums = Generator::makeDrums (clip, d.seed);
+        int passes = 1;
+        if (d.barVar >= 0)
+        {
+            // the same clip twice: as generated, then with one bar re-rolled (as the dice do with a bar selected)
+            gp.seed = d.seed + 1000;
+            auto other = Generator::generate (clip, gp);
+            Generator::applyLoopEnd (other, 0.125 * other.beatsPerBar());
+            other.bass = Generator::makeBass (other);
+            other.drums = Generator::makeDrums (other, gp.seed);
+            auto varied = Transforms::mergeBar (clip, other, d.barVar);
+            clip = Transforms::chain ({ clip, varied }, { 1, 1 });
+            clip.name = varied.name;
+            clip.section = d.section;
+        }
+        auto baked = OfflineRenderer::bake (clip, ArpPlayer::Settings(), passes);
+
+        auto sp = defaultsOf (SynthParams::descriptors());
+        applyValues (sp, SynthParams::descriptors(), presetByName (sd.preset).values);
+        const auto& rp = presetByName (sd.preset);
+        auto fp = defaultsOf (FxParams::descriptors());
+        const auto& eq = FxChain::eqPresets()[(size_t) FxChain::eqPresetForCategory (rp.category)];
+        fp.eqLowCut = eq.lowCut; fp.eqLowGain = eq.lowGain; fp.eqMidFreq = eq.midFreq; fp.eqMidGain = eq.midGain;
+        fp.eqMidQ = eq.midQ; fp.eqHighGain = eq.highGain; fp.eqHighCut = eq.highCut;
+        FxChain::applyMixerPreset (fp, mixerByName (d.mixer));
+        const double sr = 44100.0;
+        std::vector<juce::AudioBuffer<float>> parts { OfflineRenderer::renderDry (baked, sp, sr, 5.0) };
+        auto audio = OfflineRenderer::mixAndMaster (parts, { 0.0f }, fp, clip.bpm, sr, true);
+        capPeak (audio, -2.0f);
+
+        const auto base = ClipIO::exportBaseName (baked);
+        const auto fileName = juce::String (num).paddedLeft ('0', 2) + "-" + slug (base) + ".mp3";
+        auto f = outDir.getChildFile (fileName);
+        const bool ok = OfflineRenderer::writeAudioFile (audio, sr, f);
+        auto midiFiles = ClipIO::writeMidiWithBass (baked, f.withFileExtension ("mid"));   // melody + Bass + Drums
+        for (auto& mf : midiFiles)   // release assets: no spaces in the file names ("-Bass.mid", "-Drums.mid")
+        {
+            auto renamed = mf.getSiblingFile (mf.getFileName().replace (" ", "-"));
+            if (renamed != mf && mf.moveFileTo (renamed)) mf = renamed;
+        }
+        std::cout << (ok ? "wrote " : "FAILED ") << f.getFullPathName() << "  (" << baked.notes.size() << " notes, "
+                  << baked.drums.size() << " drum hits, \"" << clip.name << "\", " << audio.getNumSamples() / sr << " s)\n";
+        index << "| " << num << " | **" << clip.name << "** | [" << d.title << "](docs/audio/" << fileName << ")";
+        for (auto& mf : midiFiles)
+            index << " · [" << (mf.getFileName().endsWith ("-Drums.mid") ? "Drums MIDI" : mf.getFileName().endsWith ("-Bass.mid") ? "Bass MIDI" : "MIDI")
+                  << "](docs/audio/" << mf.getFileName() << ")";
+        index << " | " << Generator::sectionNames()[d.section] << " | " << sd.preset << " | "
+              << (gp.mode == GenMode::Arp ? "Arp" : "Motif") << " / " << Generator::stylesFor (gp.mode)[gp.style]
+              << " | " << Theory::keyNames()[clip.key] << " " << Theory::scales()[(size_t) clip.scaleIndex].name << ", " << Theory::timeSigName (clip.sig)
+              << " | " << (int) clip.bpm << " | " << d.feature << " |\n";
+        ++num;
     }
     outDir.getChildFile ("index.md").replaceWithText (index);
     std::cout << index;
