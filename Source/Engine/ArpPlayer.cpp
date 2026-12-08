@@ -1,5 +1,4 @@
 #include "ArpPlayer.h"
-#include "Orchestrator.h"
 
 namespace arp
 {
@@ -19,10 +18,6 @@ void ArpPlayer::prepare (double sampleRate)
     group.clear();
     group.reserve (1024);
     order.reserve (1024);
-    partActive.clear();
-    partActive.reserve (2048);
-    partsBuf.ensureSize (65536);
-    arrivedByWrap = false;
     shape.reserve (128);
     outBuf.ensureSize (16384);
     held.fill (0);
@@ -55,77 +50,6 @@ void ArpPlayer::allNotesOff (juce::MidiBuffer& out, int offset)
     }
     held.fill (0);
     heldCount.store (0);
-    cutParts (offset);
-}
-
-void ArpPlayer::cutParts (int offset)
-{
-    for (auto& a : partActive) partsBuf.addEvent (juce::MidiMessage::noteOff (a.channel, a.pitch), offset);
-    if (! partActive.empty())
-        for (int ch = 2; ch <= 11; ++ch)
-        {
-            partsBuf.addEvent (juce::MidiMessage::controllerEvent (ch, 1, 0), offset);
-            partsBuf.addEvent (juce::MidiMessage::allNotesOff (ch), offset);
-        }
-    partActive.clear();
-}
-
-void ArpPlayer::emitPartOffs (int s0, int s1)
-{
-    for (auto it = partActive.begin(); it != partActive.end();)
-    {
-        if (it->samplesLeft < (double) s1)
-        {
-            partsBuf.addEvent (juce::MidiMessage::noteOff (it->channel, it->pitch), juce::jlimit (s0, s1 - 1, (int) it->samplesLeft));
-            it = partActive.erase (it);
-        }
-        else ++it;
-    }
-}
-
-void ArpPlayer::emitParts (const Clip& c, double p0, double p1, int s0, int s1, double sampleCursor, double rate, int transpose,
-                           bool freshZero, const Settings& s)
-{
-    const double len = c.lengthBeats;
-    auto offsetOf = [&] (double beat) { return juce::jlimit (s0, s1 - 1, (int) (sampleCursor + (beat - p0) / rate)); };
-    for (const auto& part : c.parts)
-    {
-        if (part.empty()) continue;
-        for (const auto& x : part.ctrls)
-        {
-            if (x.beat < p0 - 1.0e-9 || x.beat >= p1 - 1.0e-9) continue;
-            const int ch = Orchestrator::channelFor (x.inst);
-            partsBuf.addEvent (x.type == 1 ? juce::MidiMessage::pitchWheel (ch, x.value) : juce::MidiMessage::controllerEvent (ch, x.number, x.value),
-                               offsetOf (x.beat));
-        }
-        for (const auto& n : part.notes)
-        {
-            double at = n.start, length = n.length;
-            if (n.start < 0)
-            {
-                // pushed before the downbeat: plays at the end of the previous pass when looping,
-                // and at the very start (shortened) when playback starts from the top
-                if (freshZero && p0 < 1.0e-9) { at = 0.0; length += n.start; }
-                else if (s.loop) at = n.start + len;
-                else continue;
-            }
-            if (at < p0 - 1.0e-9 || at >= p1 - 1.0e-9 || length <= 0) continue;
-            const int ch = Orchestrator::channelFor (n.inst);
-            const int pitch = Orchestrator::isDrum (n.inst) ? n.pitch : n.pitch + transpose;
-            if (pitch < 0 || pitch > 127) continue;
-            const int off = offsetOf (at);
-            for (auto it = partActive.begin(); it != partActive.end(); ++it)
-                if (it->channel == ch && it->pitch == pitch)
-                {
-                    partsBuf.addEvent (juce::MidiMessage::noteOff (ch, pitch), off);
-                    partActive.erase (it);
-                    break;
-                }
-            partsBuf.addEvent (juce::MidiMessage::noteOn (ch, pitch, (juce::uint8) juce::jlimit (1, 127, n.velocity)), off);
-            if (partActive.size() < partActive.capacity())
-                partActive.push_back ({ ch, pitch, off + juce::jmax (1.0, length / rate) });
-        }
-    }
 }
 
 void ArpPlayer::cutAll (juce::MidiBuffer& out, int offset, const Settings& s)
@@ -138,7 +62,6 @@ void ArpPlayer::cutAll (juce::MidiBuffer& out, int offset, const Settings& s)
     }
     active.clear();
     pending.clear();
-    cutParts (offset);
 }
 
 void ArpPlayer::buildShape (const Settings& s, int& transpose)
@@ -336,7 +259,6 @@ void ArpPlayer::advance (juce::MidiBuffer& out, int s0, int s1, double beatsPerS
 
     firePending (out, s0, s1, s, beatsPerSample);
     emitDueOffs (out, s0, s1, s, beatsPerSample);
-    emitPartOffs (s0, s1);
 
     const bool keysDown = heldCount.load() > 0;
     const bool clipRuns = keysDown || s.transportPlaying;
@@ -355,11 +277,9 @@ void ArpPlayer::advance (juce::MidiBuffer& out, int s0, int s1, double beatsPerS
         const auto& notes = c->notes;
         const size_t N = notes.size();
 
-        const bool anyParts = s.playParts && c->hasParts();
         while (remaining > 1.0e-12 && p0 < len)
         {
             const double p1 = juce::jmin (len, p0 + remaining);
-            const bool freshZero = p0 < 1.0e-9 && ! arrivedByWrap;
             size_t i = 0;
             while (i < N)
             {
@@ -390,16 +310,13 @@ void ArpPlayer::advance (juce::MidiBuffer& out, int s0, int s1, double beatsPerS
                     noteOn (out, b.pitch + transpose, b.velocity, b.playedLength() / rate, off, s,
                             recBeat + (off - s0) * beatsPerSample, b.start, 0.0, true);
                 }
-            // orchestral parts: as written on their own channels (no chord shape, no strum), transposed with the keys
-            if (anyParts) emitParts (*c, p0, p1, s0, s1, sampleCursor, rate, transpose, freshZero, s);
             const double consumed = p1 - p0;
             remaining -= consumed;
             sampleCursor += consumed / rate;
             p0 = p1;
-            arrivedByWrap = false;
             if (p0 >= len - 1.0e-9)
             {
-                if (s.loop) { p0 = 0.0; arrivedByWrap = true; }
+                if (s.loop) p0 = 0.0;
                 else { singleDone = true; singleFinished.store (true); remaining = 0; p0 = len; }
             }
         }
@@ -416,7 +333,6 @@ void ArpPlayer::process (juce::MidiBuffer& midi, int numSamples, double bpm, con
 {
     auto& out = outBuf;
     out.clear();
-    partsBuf.clear();
     const double beatsPerSample = (juce::jmax (1.0, bpm) / 60.0) / sr;
     auto c = std::atomic_load (&clip);
     const double len = c != nullptr ? c->lengthBeats : 0.0;
@@ -426,17 +342,13 @@ void ArpPlayer::process (juce::MidiBuffer& midi, int numSamples, double bpm, con
     {
         clipPos = len > 0 ? juce::jlimit (0.0, juce::jmax (0.0, len - 1.0e-6), target) : 0.0;
         singleDone = false;
-        arrivedByWrap = false;
     }
 
     if (s.recording && ! wasRecording) recBeat = 0;
     wasRecording = s.recording;
 
     if (s.transportPlaying && ! wasPlaying)
-    {
-        arrivedByWrap = false;
         if (singleDone || (len > 0 && clipPos >= len - 1.0e-9)) { clipPos = 0; singleDone = false; }
-    }
     if (! s.transportPlaying && wasPlaying && heldCount.load() == 0)
         cutAll (out, 0, s);
     wasPlaying = s.transportPlaying;
@@ -459,7 +371,6 @@ void ArpPlayer::process (juce::MidiBuffer& midi, int numSamples, double bpm, con
                 singleDone = false;
                 strumFlip = false;
                 if (len > 0 && clipPos >= len - 1.0e-9) clipPos = 0;
-                arrivedByWrap = false;
             }
         }
         else if (m.isNoteOff())
@@ -490,7 +401,6 @@ void ArpPlayer::process (juce::MidiBuffer& midi, int numSamples, double bpm, con
 
     // Re-base pending note-on / note-off times to the next block.
     for (auto& a : active) a.samplesLeft -= numSamples;
-    for (auto& a : partActive) a.samplesLeft -= numSamples;
     for (auto& p : pending) p.due -= numSamples;
     recBeatPublic.store (recBeat);
     midi.swapWith (out);

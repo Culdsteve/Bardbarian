@@ -170,9 +170,6 @@ void FantasyLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& 
     const bool on = b.getToggleState();
     Colour base = on ? t.accent : bgc;
     if (b.getProperties().contains ("danger")) base = on ? t.danger : t.danger.withAlpha (0.55f);
-    // buttons in their own colour when on (Bass, the orchestra sections)
-    if (on && (b.getProperties().contains ("bass") || b.getProperties().contains ("section")))
-        base = b.findColour (juce::TextButton::buttonOnColourId);
     if (! b.isEnabled()) base = base.withAlpha (0.4f);
     if (over) base = base.brighter (0.15f);
     if (down) base = base.darker (0.2f);

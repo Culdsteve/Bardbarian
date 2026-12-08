@@ -71,7 +71,6 @@ public:
         int strumType = 0;              // StrumType
         double strumMs = 0.0;           // total spread of one strum
         float strumVary = 0.0f;         // 0..1 randomisation
-        bool playParts = true;          // orchestral parts (strings, woodwinds, brass, drums) on their own channels
     };
 
     static juce::StringArray strumTypeNames();
@@ -83,10 +82,6 @@ public:
     /** Consumes `midi` (live input) and replaces it with the output stream. */
     void process (juce::MidiBuffer& midi, int numSamples, double bpm, const Settings&);
     void allNotesOff (juce::MidiBuffer& out, int sampleOffset);
-
-    /** The orchestral parts' MIDI of the last process() call (channels 2-11: notes, CC curves,
-        pitch bend). Kept apart from the melody so it can be routed to the parts orchestra. */
-    const juce::MidiBuffer& getPartsMidi() const { return partsBuf; }
 
     void resetPosition() { seek (0.0); }
     /** Move the playhead (clip beats). Safe from any thread. */
@@ -104,7 +99,6 @@ private:
     struct Active { int pitch; double samplesLeft; bool bass = false; };
     struct Pending { int pitch; float vel; double lenSamples; double due; double clipPos; double strumBeats; };
     struct GroupNote { int pitch; float vel; double lenBeats; };
-    struct PartActive { int channel; int pitch; double samplesLeft; };
 
     std::shared_ptr<const Clip> clip;
     double sr = 44100;
@@ -116,9 +110,7 @@ private:
     std::vector<GroupNote> group;
     std::vector<int> order;
     std::vector<int> shape;
-    juce::MidiBuffer outBuf, partsBuf;
-    std::vector<PartActive> partActive;
-    bool arrivedByWrap = false;
+    juce::MidiBuffer outBuf;
     juce::Random rng { 0x5eed };
     std::atomic<double> playhead { 0 }, seekTarget { -1.0 }, recBeatPublic { 0 };
     std::atomic<bool> running { false }, singleFinished { false };
@@ -133,10 +125,6 @@ private:
     void firePending (juce::MidiBuffer& out, int s0, int s1, const Settings&, double beatsPerSample);
     void emitDueOffs (juce::MidiBuffer& out, int s0, int s1, const Settings&, double beatsPerSample);
     void cutAll (juce::MidiBuffer& out, int offset, const Settings&);
-    void cutParts (int offset);
-    void emitPartOffs (int s0, int s1);
-    void emitParts (const Clip&, double p0, double p1, int s0, int s1, double sampleCursor, double rate, int transpose,
-                    bool freshZero, const Settings&);
     void buildShape (const Settings&, int& transpose);
 };
 } // namespace arp

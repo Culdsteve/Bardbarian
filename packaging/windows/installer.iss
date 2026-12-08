@@ -1,8 +1,8 @@
 ; Inno Setup script for Bardbarian (Windows x64)
-; Built by CI:  iscc /DAppVersion=3.3.0 /DSourceDir=<staging> /DOutputDir=<out> installer.iss
+; Built by CI:  iscc /DAppVersion=3.2.0 /DSourceDir=<staging> /DOutputDir=<out> installer.iss
 
 #ifndef AppVersion
-  #define AppVersion "3.3.0"
+  #define AppVersion "3.2.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\..\stage\windows"

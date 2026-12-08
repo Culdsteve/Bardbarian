@@ -10,8 +10,8 @@ permissions:
   contents: write
 
 env:
-  APP_VERSION: "3.3.0"
-  RELEASE_TAG: "v3.3.0"
+  APP_VERSION: "3.2.0"
+  RELEASE_TAG: "v3.2.0"
   # builds upload straight to the release (no Actions artifact storage)
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
@@ -46,7 +46,7 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBARD_BUILD_RENDER_TOOL=ON
           cmake --build build --config Release
-      - name: Self-test (generator, sagas, player, orchestra sections, mixer, MP3)
+      - name: Self-test (generator, sagas, player, orchestra, mixer, MP3)
         run: build/BardbarianRender_artefacts/Release/BardbarianRender --selftest
       - name: Validate VST3 with pluginval
         run: |

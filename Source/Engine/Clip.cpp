@@ -1,6 +1,4 @@
 #include "Clip.h"
-#include "Orchestrator.h"
-#include "OrchestraEngine.h"
 
 namespace arp
 {
@@ -55,7 +53,7 @@ bool Clip::anySelected() const
 
 bool Clip::sameContent (const Clip& o) const
 {
-    return name == o.name && notes == o.notes && bass == o.bass && parts == o.parts && key == o.key && scaleIndex == o.scaleIndex
+    return name == o.name && notes == o.notes && bass == o.bass && key == o.key && scaleIndex == o.scaleIndex
            && sig == o.sig && saga == o.saga && section == o.section && bpm == o.bpm
            && progression == o.progression && lengthBeats == o.lengthBeats && grid == o.grid;
 }
@@ -95,25 +93,6 @@ juce::ValueTree Clip::toValueTree() const
     };
     addNotes (notes, "N");
     addNotes (bass, "B");   // bass track (1.4); older versions ignore it
-    // orchestral parts (3.3): compact text, one "inst pitch start length velocity" per note
-    for (int s = 0; s < NumOrchSections; ++s)
-    {
-        const auto& p = parts[(size_t) s];
-        if (p.empty()) continue;
-        juce::ValueTree pt ("PART");
-        pt.setProperty ("sec", s, nullptr);
-        pt.setProperty ("style", p.style, nullptr);
-        juce::String ns, cs;
-        ns.preallocateBytes (p.notes.size() * 28);
-        for (auto& n : p.notes)
-            ns << n.inst << ' ' << n.pitch << ' ' << juce::String (n.start, 6) << ' ' << juce::String (n.length, 6) << ' ' << n.velocity << ';';
-        cs.preallocateBytes (p.ctrls.size() * 22);
-        for (auto& c : p.ctrls)
-            cs << c.inst << ' ' << c.type << ' ' << c.number << ' ' << c.value << ' ' << juce::String (c.beat, 6) << ';';
-        pt.setProperty ("notes", ns, nullptr);
-        pt.setProperty ("ctrls", cs, nullptr);
-        v.appendChild (pt, nullptr);
-    }
     return v;
 }
 
@@ -141,26 +120,6 @@ Clip Clip::fromValueTree (const juce::ValueTree& v)
     if (c.progression.empty()) c.progression.push_back (0);
     for (auto nt : v)
     {
-        if (nt.hasType ("PART"))
-        {
-            const int sec = nt.getProperty ("sec", -1);
-            if (sec < 0 || sec >= NumOrchSections) continue;
-            auto& p = c.parts[(size_t) sec];
-            p.style = nt.getProperty ("style", 0);
-            for (auto& item : juce::StringArray::fromTokens (nt.getProperty ("notes").toString(), ";", ""))
-            {
-                auto f = juce::StringArray::fromTokens (item, " ", "");
-                if (f.size() < 5) continue;
-                p.notes.push_back ({ f[0].getIntValue(), f[1].getIntValue(), f[2].getDoubleValue(), f[3].getDoubleValue(), f[4].getIntValue() });
-            }
-            for (auto& item : juce::StringArray::fromTokens (nt.getProperty ("ctrls").toString(), ";", ""))
-            {
-                auto f = juce::StringArray::fromTokens (item, " ", "");
-                if (f.size() < 5) continue;
-                p.ctrls.push_back ({ f[0].getIntValue(), f[1].getIntValue(), f[2].getIntValue(), f[3].getIntValue(), f[4].getDoubleValue() });
-            }
-            continue;
-        }
         const bool isBass = nt.hasType ("B");
         if (! nt.hasType ("N") && ! isBass) continue;
         Note n;
@@ -364,109 +323,6 @@ juce::Array<juce::File> writeMidiWithBass (const Clip& c, const juce::File& f)
     {
         auto bf = bassFileFor (f);
         if (writeMidi (bassClip (c), bf)) files.add (bf);
-    }
-    return files;
-}
-
-juce::File partFileFor (const juce::File& melodyFile, int section)
-{
-    return melodyFile.getSiblingFile (melodyFile.getFileNameWithoutExtension() + " " + Orchestrator::sectionNames()[section]
-                                      + melodyFile.getFileExtension());
-}
-
-bool writePartMidi (const Clip& c, int section, const juce::File& f)
-{
-    if (section < 0 || section >= NumOrchSections) return false;
-    const auto& part = c.parts[(size_t) section];
-    if (part.empty()) return false;
-    constexpr int ppq = 960;
-    auto tick = [] (double beat) { return std::round (juce::jmax (0.0, beat) * 960.0); };
-
-    juce::MidiFile mf;
-    mf.setTicksPerQuarterNote (ppq);
-    double last = c.lengthBeats;
-    for (auto& n : part.notes) last = juce::jmax (last, n.start + n.length);
-
-    juce::MidiMessageSequence conductor;
-    auto tempo = juce::MidiMessage::tempoMetaEvent ((int) std::round (60000000.0 / juce::jmax (1.0, c.bpm)));
-    tempo.setTimeStamp (0);
-    conductor.addEvent (tempo);
-    c.addTimeSignatures (conductor, ppq);
-    auto title = juce::MidiMessage::textMetaEvent (3, c.name + " " + Orchestrator::sectionNames()[section]);
-    title.setTimeStamp (0);
-    conductor.addEvent (title);
-    auto end0 = juce::MidiMessage::endOfTrack();
-    end0.setTimeStamp (tick (last));
-    conductor.addEvent (end0);
-    mf.addTrack (conductor);
-
-    for (int inst : Orchestrator::instrumentsOf (section))
-    {
-        const int ch = Orchestrator::channelFor (inst);
-        juce::MidiMessageSequence seq;
-        auto tn = juce::MidiMessage::textMetaEvent (3, juce::String (bard::instrumentName (inst)));
-        tn.setTimeStamp (0);
-        seq.addEvent (tn);
-        if (Orchestrator::gmProgram (inst) >= 0)
-        {
-            auto pc = juce::MidiMessage::programChange (ch, Orchestrator::gmProgram (inst));
-            pc.setTimeStamp (0);
-            seq.addEvent (pc);
-        }
-        bool any = false;
-        for (auto& x : part.ctrls)
-        {
-            if (x.inst != inst) continue;
-            auto m = x.type == 1 ? juce::MidiMessage::pitchWheel (ch, juce::jlimit (0, 16383, x.value))
-                                 : juce::MidiMessage::controllerEvent (ch, x.number, juce::jlimit (0, 127, x.value));
-            m.setTimeStamp (tick (x.beat));
-            seq.addEvent (m);
-        }
-        for (auto& n : part.notes)
-        {
-            if (n.inst != inst) continue;
-            any = true;
-            const double s = juce::jmax (0.0, n.start), e = juce::jmax (s + 1.0 / 128.0, n.start + n.length);
-            auto on = juce::MidiMessage::noteOn (ch, n.pitch, (juce::uint8) juce::jlimit (1, 127, n.velocity));
-            on.setTimeStamp (tick (s));
-            auto off = juce::MidiMessage::noteOff (ch, n.pitch);
-            off.setTimeStamp (tick (e));
-            seq.addEvent (on);
-            seq.addEvent (off);
-        }
-        if (! any) continue;
-        seq.sort();
-        // at equal ticks: note-offs, then controllers, then note-ons (legato overlaps stay overlaps)
-        std::vector<juce::MidiMessage> evs;
-        for (int i = 0; i < seq.getNumEvents(); ++i) evs.push_back (seq.getEventPointer (i)->message);
-        std::stable_sort (evs.begin(), evs.end(), [] (const juce::MidiMessage& a, const juce::MidiMessage& b)
-        {
-            if (a.getTimeStamp() != b.getTimeStamp()) return a.getTimeStamp() < b.getTimeStamp();
-            auto rank = [] (const juce::MidiMessage& m) { return m.isMetaEvent() ? 0 : m.isNoteOff() ? 1 : m.isNoteOn() ? 3 : 2; };
-            return rank (a) < rank (b);
-        });
-        juce::MidiMessageSequence sorted;
-        for (auto& m : evs) sorted.addEvent (m);
-        auto end = juce::MidiMessage::endOfTrack();
-        end.setTimeStamp (tick (last));
-        sorted.addEvent (end);
-        mf.addTrack (sorted);
-    }
-    f.deleteFile();
-    juce::FileOutputStream out (f);
-    if (! out.openedOk()) return false;
-    return mf.writeTo (out, 1);
-}
-
-juce::Array<juce::File> writeMidiWithParts (const Clip& c, const juce::File& f)
-{
-    auto files = writeMidiWithBass (c, f);
-    if (files.isEmpty()) return files;
-    for (int s = 0; s < NumOrchSections; ++s)
-    {
-        const auto pf = partFileFor (f, s);
-        if (c.parts[(size_t) s].empty()) continue;
-        if (writePartMidi (c, s, pf)) files.add (pf);
     }
     return files;
 }

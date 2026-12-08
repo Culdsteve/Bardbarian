@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Bardbarian VERSION 3.3.0 LANGUAGES C CXX)
+project(Bardbarian VERSION 3.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -79,9 +79,7 @@ set(BARD_ENGINE_SOURCES
     Source/Engine/FxChain.cpp
     Source/Engine/ArpPlayer.cpp
     Source/Engine/Mp3Writer.cpp
-    Source/Engine/OfflineRenderer.cpp
-    Source/Engine/Orchestrator.cpp
-    Source/Engine/PartsSynth.cpp)
+    Source/Engine/OfflineRenderer.cpp)
 
 # ---------------------------------------------------------------------------
 # Plugin: VST3 + Standalone (+ AU on macOS)
