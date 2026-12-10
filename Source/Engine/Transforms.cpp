@@ -320,4 +320,88 @@ void applyInBar (Clip& c, int bar, const std::function<void (Clip&)>& fn)
     c = mergeBar (c, after, bar);
     if (! drumsTouched) c.drums = std::move (drumsBefore);   // keep hits ringing over the bar line as they were
 }
+
+// ============================================================================ inversions
+static std::vector<Note> firstBarFigure (const Clip& c)
+{
+    std::vector<Note> fig;
+    const double bpb = c.beatsPerBar();
+    for (auto& n : c.notes) if (n.start < bpb - 1.0e-9) fig.push_back (n);
+    return fig;
+}
+
+juce::String inversionName (int inv)
+{
+    return inv <= 0 ? "root" : inv == 1 ? "1st" : "2nd";
+}
+
+std::vector<Note> invertedFigure (const Clip& c, int bar, int inv)
+{
+    std::vector<Note> out;
+    const auto fig = firstBarFigure (c);
+    if (fig.empty()) return out;
+    const auto& sc = c.scale();
+    const int N = juce::jmax (1, (int) sc.steps.size());
+    const int root = c.rootMidi();
+    const double bpb = c.beatsPerBar();
+    const int r1 = c.degreeAtBeat (1.0e-3);
+    const int rb = c.degreeAtBeat (bar * bpb + 1.0e-3);
+    int shift = ((rb - r1) % N + N) % N;   // nearest instance of the bar's chord
+    if (shift > N / 2) shift -= N;
+    double mean1 = 0;
+    for (auto& n : fig) mean1 += n.pitch;
+    mean1 /= (double) fig.size();
+    for (auto n : fig)
+    {
+        const int d = Theory::pitchToDegree (root, sc, n.pitch);
+        const int cls = ((d - r1) % N + N) % N;   // 0 = chord root, 2 = third, 4 = fifth (in bar 1)
+        int nd = d + shift;
+        if ((inv >= 1 && cls == 0) || (inv >= 2 && cls == 2)) nd += N;   // up an octave
+        n.pitch = Theory::degreeToPitch (root, sc, nd);
+        n.start += bar * bpb;
+        n.selected = false;
+        out.push_back (n);
+    }
+    double mean = 0;
+    for (auto& n : out) mean += n.pitch;
+    mean /= (double) out.size();
+    const int oct = (int) std::round ((mean - mean1) / 12.0);   // back to bar 1's register
+    for (auto& n : out) n.pitch = juce::jlimit (0, 127, n.pitch - 12 * oct);
+    return out;
+}
+
+std::vector<int> inversions (Clip& c, juce::Random& rng, int onlyBar)
+{
+    const int bars = c.numBars();
+    std::vector<int> inv ((size_t) bars, -1);
+    if (firstBarFigure (c).empty()) return inv;
+    const double bpb = c.beatsPerBar();
+    std::vector<Note> fresh;
+    auto take = [&] (int bar, int k)
+    {
+        inv[(size_t) bar] = k;
+        auto f = invertedFigure (c, bar, k);
+        fresh.insert (fresh.end(), f.begin(), f.end());
+    };
+    if (onlyBar >= 0 && onlyBar < bars) take (onlyBar, onlyBar == 0 ? 1 + rng.nextInt (2) : rng.nextInt (3));
+    else
+    {
+        int prev = 0;   // bar 1 is the root-position model
+        for (int b = 1; b < bars; ++b)
+        {
+            const int k = (prev + 1 + rng.nextInt (2)) % 3;   // never the same as the bar before
+            take (b, k);
+            prev = k;
+        }
+    }
+    // replace the rewritten bars
+    c.notes.erase (std::remove_if (c.notes.begin(), c.notes.end(), [&] (const Note& n)
+    {
+        const int b = (int) std::floor (n.start / bpb + 1.0e-9);
+        return b >= 0 && b < bars && inv[(size_t) b] >= 0;
+    }), c.notes.end());
+    c.notes.insert (c.notes.end(), fresh.begin(), fresh.end());
+    c.clampToLength();
+    return inv;
+}
 } // namespace arp::Transforms

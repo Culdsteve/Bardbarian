@@ -520,6 +520,19 @@ void BardbarianProcessor::setSection (int section, bool regenerate)
     else sendChangeMessage();
 }
 
+std::vector<int> BardbarianProcessor::makeInversions()
+{
+    Clip c = T.clip;
+    auto inv = Transforms::inversions (c, rng, selectedBar);
+    bool any = false;
+    for (auto k : inv) any |= k >= 0;
+    if (! any) return {};
+    refreshBass (c);
+    refreshDrums (c);
+    commitClip (confine (c));
+    return inv;
+}
+
 void BardbarianProcessor::makeVariation()
 {
     auto c = Generator::variation (T.clip, rng);

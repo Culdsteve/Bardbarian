@@ -79,6 +79,9 @@ public:
     void generateNew (bool newSeed = true);
     void regenerateFromKnobs();
     void makeVariation();
+    /** Inversion button: bar 1's figure on every other bar's chord in random inversions (or just the
+        selected bar). Returns the inversion per bar (-1 = unchanged), empty when bar 1 has no notes. */
+    std::vector<int> makeInversions();
     void rollDice();
     /** Switch to a Bardbarian music style: context, figures, presets and densities (locks respected). */
     void setSaga (int saga, bool regenerate = true);

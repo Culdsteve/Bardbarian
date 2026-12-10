@@ -228,6 +228,18 @@ public:
         transform (humanizeBtn, "Humanize timing, length and velocity", [this] (Clip& c) { Transforms::humanize (c, rng, 0.7f); });
         transform (lengthsBtn, "Randomly make notes shorter or longer", [this] (Clip& c) { Transforms::randomLengths (c, rng); });
         transform (slideBtn, "Slide notes dramatically left/right at random", [this] (Clip& c) { Transforms::slideRandom (c, rng); });
+        inversionBtn.setTooltip ("Inversion: every bar plays bar 1's figure on its own chord, each in a random inversion\n"
+                                 "(root position, 1st or 2nd; neighbouring bars always differ). Click again for new ones.\n"
+                                 "With a bar selected, only that bar (bar 1 selected: bar 1 gets a 1st or 2nd inversion).");
+        inversionBtn.onClick = [this]
+        {
+            const auto inv = proc.makeInversions();
+            if (inv.empty()) { status ("Inversion: bar 1 has no notes to invert"); return; }
+            juce::StringArray parts;
+            for (size_t b = 0; b < inv.size(); ++b)
+                if (inv[b] >= 0) parts.add ("bar " + juce::String ((int) b + 1) + " " + Transforms::inversionName (inv[b]));
+            status ("Inversions: " + parts.joinIntoString (", "));
+        };
         transform (scatterBtn, "Move notes up/down at random, staying in scale", [this] (Clip& c) { Transforms::scatterPitch (c, rng); });
         leftBtn.onClick  = [this] { applyMove ([] (Clip& c) { Transforms::moveTime (c, -1); }); };
         rightBtn.onClick = [this] { applyMove ([] (Clip& c) { Transforms::moveTime (c, 1); }); };
@@ -418,7 +430,7 @@ public:
                  &sagaBox, &sagaLock, &sectionBox, &sectionLock, &modeBox, &modeLock, &styleBox, &styleLock, &density, &range, &speed, &length, &rest, &loopEnd, &dice, &newBtn, &variationBtn,
                  &chordBtn, &chordTypeBox, &chordLock, &loopBtn, &singleBtn, &hostSyncBtn, &instLock, &meter,
                  &restartBtn, &strumTypeBox, &strumKnob, &strumVaryKnob, &octaveKnob, &clearAllBtn, &importBtn, &recLoopBtn, &overdubBtn,
-                 &playBtn, &stopBtn, &recBtn, &soundBtn, &fxBtn, &bassBtn, &drumsBtn, &quantizeBtn, &humanizeBtn, &lengthsBtn, &slideBtn, &scatterBtn,
+                 &playBtn, &stopBtn, &recBtn, &soundBtn, &fxBtn, &bassBtn, &drumsBtn, &quantizeBtn, &humanizeBtn, &lengthsBtn, &slideBtn, &scatterBtn, &inversionBtn,
                  &leftBtn, &rightBtn, &upBtn, &downBtn, &toolSelect, &toolDraw, &toolPaint, &toolErase,
                  &selectAllBtn, &selectNoneBtn, &deleteBtn, &dupBtn, &barBtn, &snapBox, &fitBtn, &octUpBtn, &octDownBtn,
                  &noteInfo, &keyBox, &keyLock, &scaleBox, &scaleLock, &sigBox, &sigLock, &bpmSlider, &bpmLock, &progBox, &progLock, &noteLenBox, &noteLenLock,
@@ -555,9 +567,9 @@ public:
             auto gap = [&a] (int w) { a.removeFromLeft (w); };
             put (playBtn, 42); put (stopBtn, 42); put (recBtn, 42); gap (6);
             put (soundBtn, 42); put (fxBtn, 42); put (bassBtn, 56); put (drumsBtn, 64); gap (10);
-            put (quantizeBtn, 74); put (humanizeBtn, 80); put (lengthsBtn, 66); put (slideBtn, 52); put (scatterBtn, 64); gap (6);
+            put (quantizeBtn, 74); put (humanizeBtn, 80); put (lengthsBtn, 66); put (slideBtn, 52); put (scatterBtn, 64); put (inversionBtn, 72); gap (4);
             put (leftBtn, 32); put (rightBtn, 32); put (upBtn, 32); put (downBtn, 32); gap (4);
-            put (octUpBtn, 34); put (octDownBtn, 34); gap (10);
+            put (octUpBtn, 34); put (octDownBtn, 34); gap (4);
             put (toolDraw, 38); put (toolPaint, 38); put (toolErase, 38); gap (6);
             put (toolSelect, 38); put (selectAllBtn, 38); put (selectNoneBtn, 38); gap (6);
             put (deleteBtn, 38); put (dupBtn, 76); put (clearAllBtn, 58); gap (6);
@@ -733,7 +745,7 @@ private:
                soundBtn { IconButton::Speaker, "Sound" };
     IconButton octUpBtn { IconButton::FatUp, "Transpose octave up (selected notes, or all)" },
                octDownBtn { IconButton::FatDown, "Transpose octave down (selected notes, or all)" };
-    juce::TextButton quantizeBtn { "Quantize" }, humanizeBtn { "Humanize" }, lengthsBtn { "Lengths" }, slideBtn { "Slide" }, scatterBtn { "Scatter" };
+    juce::TextButton quantizeBtn { "Quantize" }, humanizeBtn { "Humanize" }, lengthsBtn { "Lengths" }, slideBtn { "Slide" }, scatterBtn { "Scatter" }, inversionBtn { "Inversion" };
     ArrowButton leftBtn { ArrowButton::Left, "Move notes left one grid step" }, rightBtn { ArrowButton::Right, "Move notes right one grid step" },
                 upBtn { ArrowButton::Up, "Move notes up one scale step" }, downBtn { ArrowButton::Down, "Move notes down one scale step" };
     IconButton toolSelect { IconButton::Pointer, "Select" };

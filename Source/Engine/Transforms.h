@@ -37,6 +37,16 @@ namespace arp::Transforms
         moves and slides wrap inside the bar, nothing leaks into the other bars. bar < 0 = whole clip. */
     void applyInBar (Clip&, int bar, const std::function<void (Clip&)>& fn);
 
+    // ---- inversions
+    /** Bar 1's figure replayed on every other bar's chord, each in a random inversion (0 root position,
+        1 = first: chord roots up an octave, 2 = second: roots and thirds up an octave), kept in bar 1's
+        register; neighbouring bars never share an inversion. Bar 1 is left alone. onlyBar >= 0: just that
+        bar (bar 0: a random 1st / 2nd inversion of bar 1 itself). Returns the inversion per bar (-1 = unchanged). */
+    std::vector<int> inversions (Clip&, juce::Random&, int onlyBar = -1);
+    /** Bar 1's figure on bar `bar`'s chord in inversion `inv` (absolute times). */
+    std::vector<Note> invertedFigure (const Clip&, int bar, int inv);
+    juce::String inversionName (int inv);   // "root", "1st", "2nd"
+
     /** Conform a clip to another key / scale (transpose by key delta then snap into the scale). */
     void conformTo (Clip&, int key, int scaleIndex);
     /** Concatenate clips, conforming to the first clip's key, scale and bpm. */
