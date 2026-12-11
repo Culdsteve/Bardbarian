@@ -1,4 +1,4 @@
-BARDBARIAN 3.4 - epic barbarian arp & motif generator (Windows x64)
+BARDBARIAN 3.5 - epic barbarian arp & motif generator (Windows x64)
 ===================================================================
 Thunderous brass, horn sections, timpani, strings and choir for epic and
 battle music. Built-in hybrid orchestral engine, no samples needed.
@@ -38,6 +38,14 @@ QUICK START
      INVERSION (after Scatter): every bar plays bar 1's figure on its own
      chord in a random inversion (root, 1st, 2nd). Click again for new ones.
      LENGTH (next to the chord progression) sets every note to one length.
+     MODE (above the style box): Arpeggio, Motif, Theme, Groove or Phrase.
+     THEME writes a melody in a mood, chosen in the box below it: Battle,
+     Respite or Noble. Picking a mood also sets its scale, tempo and chord
+     progression, unless they are locked. GROOVE plays a riff on the chord
+     roots, and PHRASE writes whole sentences that end in a cadence.
+     RANDOM PRESET (Instrument (VST3) tab) loads a random preset of the
+     loaded VST3. While the lock next to it is open, every roll of the big
+     dice picks a random VST3 preset too.
      TEMPLATES (top bar) saves / loads every setting, including the locks.
   4. Hold a key on your MIDI keyboard: the arp/motif plays in that key.
      "PLAY ARP AS CHORD" + Power (5th) turns every note into brass stabs;

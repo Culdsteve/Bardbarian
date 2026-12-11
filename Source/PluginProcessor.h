@@ -89,6 +89,11 @@ public:
     void setGenMode (arp::GenMode m) { T.genMode = m; }
     arp::GenMode getGenMode() const { return T.genMode; }
     void setGenStyle (int s) { T.genStyle = s; }
+    /** Theme mode: choose a mood. Its scale, tempo and progression are applied (each unless locked),
+        then a new theme is generated. */
+    void pickMood (int mood);
+    /** The scale / tempo / progression a mood suggests, written into `c` where not locked. */
+    void applyMoodContext (arp::Clip& c, int mood, juce::Random& r) const;
     int getGenStyle() const { return T.genStyle; }
     /** Song section (Intro, Verse, Chorus ...): the generated MIDI is shaped for it. */
     void setSection (int section, bool regenerate = true);
@@ -222,6 +227,13 @@ public:
     bool loadHostedPlugin (const juce::PluginDescription&, juce::String& error);
     void unloadHostedPlugin();
     juce::AudioPluginInstance* getHostedPlugin() const { return T.hosted.get(); }
+    /** Random Preset: one of the hosted VST3's own programs (a different one), or - when it has none - a random
+        .vstpreset from the standard VST3 preset folders / the plugin bundle. Returns the preset's name, or an
+        empty string when there is no plugin or nothing to pick. The big dice calls this when the "vstPreset"
+        lock is open. */
+    juce::String randomHostedPreset();
+    /** Name of the preset the last dice roll picked for the hosted VST3 (empty if it didn't pick one). */
+    juce::String getDiceHostedPreset() const { return diceHostedPreset; }
     juce::File knownPluginsFile() const { return arp::ClipIO::userDir().getChildFile ("KnownPlugins.xml"); }
     void saveKnownPlugins();
 
@@ -281,6 +293,8 @@ private:
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
+    juce::File lastHostedPresetFile;
+    juce::String diceHostedPreset;
     std::map<juce::String, bool> locks;
     juce::Random rng;
 

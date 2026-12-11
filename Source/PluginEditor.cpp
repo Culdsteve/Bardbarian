@@ -5,6 +5,7 @@
 #include "GUI/FxPanel.h"
 #include "GUI/PatternPanel.h"
 #include "GUI/InstrumentPanel.h"
+#include "Engine/ExtraModes.h"
 #include "GUI/BatchPanel.h"
 #include "Engine/NameGenerator.h"
 
@@ -124,20 +125,28 @@ public:
             proc.setSection (sectionBox.getSelectedId() - 1);
             status (Generator::sectionDescription (sectionBox.getSelectedId() - 1));
         };
-        modeBox.addItem ("Arpeggio", 1);
-        modeBox.addItem ("Motif", 2);
+        modeBox.addItemList (Generator::modeNames(), 1);
+        modeBox.setTooltip ("Arpeggio: broken chords - Motif: short melodic shapes - Theme: a melody in a mood (the box below)\n"
+                            "Groove: a rhythmic riff on the chord roots - Phrase: whole melodic sentences with cadences");
         modeBox.onChange = [this]
         {
-            proc.setGenMode (modeBox.getSelectedId() == 2 ? GenMode::Motif : GenMode::Arp);
-            proc.setGenStyle (0);
+            const auto m = genModeFromInt (modeBox.getSelectedId() - 1);
+            proc.setGenMode (m);
+            if (m == GenMode::Theme) proc.pickMood (0);
+            else { proc.setGenStyle (0); proc.generateNew (false); }
             refreshStyles();
-            proc.generateNew (false);
+            status (Generator::modeNames()[(int) m] + ": " + styleBox.getText() + describeStyle());
         };
         styleBox.onChange = [this]
         {
             if (styleBox.getSelectedId() <= 0) return;
-            proc.setGenStyle (styleBox.getSelectedId() - 1);
-            proc.generateNew (false);
+            if (proc.getGenMode() == GenMode::Theme) proc.pickMood (styleBox.getSelectedId() - 1);
+            else
+            {
+                proc.setGenStyle (styleBox.getSelectedId() - 1);
+                proc.generateNew (false);
+            }
+            status (styleBox.getText() + describeStyle() + "  -  \"" + proc.getClip().name + "\"");
         };
         newBtn.setTooltip ("Generate a brand-new arp/motif with the current settings");
         newBtn.onClick = [this] { proc.generateNew (true); status ("Generated \"" + proc.getClip().name + "\""); };
@@ -147,7 +156,9 @@ public:
         {
             proc.rollDice();
             syncFromProcessor();
-            status ("The dice have spoken: \"" + proc.getClip().name + "\"");
+            const auto vst = proc.getDiceHostedPreset();
+            status ("The dice have spoken: \"" + proc.getClip().name + "\""
+                    + (vst.isNotEmpty() ? "  -  VST3 preset: " + vst : juce::String()));
         };
 
         juce::StringArray chordNames;
@@ -622,7 +633,7 @@ public:
         sagaLock.setToggleState (proc.isLocked ("saga"), juce::dontSendNotification);
         sectionBox.setSelectedId (proc.getSection() + 1, juce::dontSendNotification);
         sectionLock.setToggleState (proc.isLocked ("section"), juce::dontSendNotification);
-        modeBox.setSelectedId (proc.getGenMode() == GenMode::Motif ? 2 : 1, juce::dontSendNotification);
+        modeBox.setSelectedId ((int) proc.getGenMode() + 1, juce::dontSendNotification);
         refreshStyles();
         keyBox.setSelectedId (c.key + 1, juce::dontSendNotification);
         scaleBox.setSelectedId (c.scaleIndex + 1, juce::dontSendNotification);
@@ -777,6 +788,19 @@ private:
         styleBox.clear (juce::dontSendNotification);
         styleBox.addItemList (Generator::stylesFor (proc.getGenMode()), 1);
         styleBox.setSelectedId (proc.getGenStyle() + 1, juce::dontSendNotification);
+        const auto d = ExtraModes::describe (proc.getGenMode(), proc.getGenStyle());
+        styleBox.setTooltip (proc.getGenMode() == GenMode::Theme
+                                 ? "Mood: " + d + "\nPicking a mood also sets its scale, tempo and progression (unless locked)"
+                                 : d.isNotEmpty() ? d : juce::String ("Style of the arpeggio / motif"));
+    }
+
+    juce::String describeStyle() const
+    {
+        const auto d = ExtraModes::describe (proc.getGenMode(), proc.getGenStyle());
+        if (d.isEmpty()) return {};
+        if (proc.getGenMode() != GenMode::Theme) return " - " + d;
+        const auto& c = proc.getClip();
+        return " - " + d + " (" + Theory::scales()[(size_t) c.scaleIndex].name + ", " + juce::String ((int) c.bpm) + " BPM)";
     }
 
     void applyMove (std::function<void (Clip&)> fn) { proc.applyTransform (fn); }   // the selected bar only, or all
@@ -1005,7 +1029,7 @@ BardbarianEditor::BardbarianEditor (BardbarianProcessor& p) : AudioProcessorEdit
     setSize ((int) (baseW * s), (int) (baseH * s));
     view->firstLayoutDone();
 
-    // Developer hook used to produce the README screenshots: BARD_SNAPSHOT=out.png [BARD_THEME=name] [BARD_TAB=n] [BARD_BASS=1] [BARD_DRUMS=1] [BARD_BAR=n]
+    // Developer hook used to produce the README screenshots: BARD_SNAPSHOT=out.png [BARD_THEME=name] [BARD_TAB=n] [BARD_BASS=1] [BARD_DRUMS=1] [BARD_BAR=n] [BARD_MOOD=n]
     const auto snap = juce::SystemStats::getEnvironmentVariable ("BARD_SNAPSHOT", {});
     if (snap.isNotEmpty())
     {
@@ -1014,6 +1038,8 @@ BardbarianEditor::BardbarianEditor (BardbarianProcessor& p) : AudioProcessorEdit
         view->selectTab (juce::SystemStats::getEnvironmentVariable ("BARD_TAB", "0").getIntValue());
         if (juce::SystemStats::getEnvironmentVariable ("BARD_BASS", {}).isNotEmpty()) { proc.setBassOn (true); view->firstLayoutDone(); }
         if (juce::SystemStats::getEnvironmentVariable ("BARD_DRUMS", {}).isNotEmpty()) { proc.setDrumsOn (true); view->firstLayoutDone(); }
+        const int moodEnv = juce::SystemStats::getEnvironmentVariable ("BARD_MOOD", "0").getIntValue();   // 1 = first mood
+        if (moodEnv > 0) { proc.pickMood (moodEnv - 1); view->syncFromProcessor(); }
         const int barEnv = juce::SystemStats::getEnvironmentVariable ("BARD_BAR", "0").getIntValue();
         if (barEnv > 0) { proc.setSelectedBar (barEnv - 1); proc.rollDice(); }
         juce::Timer::callAfterDelay (2500, [this, snap]

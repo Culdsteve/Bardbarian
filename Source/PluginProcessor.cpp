@@ -1,6 +1,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "Engine/NameGenerator.h"
+#include "Engine/ExtraModes.h"
+#include "Engine/HostedPresets.h"
 
 using namespace arp;
 
@@ -504,6 +506,25 @@ void BardbarianProcessor::generateNew (bool newSeed)
     commitClip (confine (postProcess (Generator::generate (T.clip, genParams()), T.seed)), true);
 }
 
+void BardbarianProcessor::applyMoodContext (Clip& c, int mood, juce::Random& r) const
+{
+    const auto m = ExtraModes::moodContext (mood, r);
+    if (! isLocked ("scale"))       c.scaleIndex = m.scaleIndex;
+    if (! isLocked ("bpm"))         c.bpm = m.bpm;
+    if (! isLocked ("progression") && m.progression.isNotEmpty())
+        c.progression = Generator::sectionProgression (Theory::parseProgression (m.progression), c.section);
+}
+
+void BardbarianProcessor::pickMood (int mood)
+{
+    T.genMode = GenMode::Theme;
+    T.genStyle = juce::jlimit (0, (int) ExtraModes::moods().size() - 1, mood);
+    Clip ctx = T.clip;
+    applyMoodContext (ctx, T.genStyle, rng);
+    T.seed = rng.nextInt64() & 0x7fffffff;
+    commitClip (confine (postProcess (Generator::generate (ctx, genParams()), T.seed)), true);
+}
+
 void BardbarianProcessor::regenerateFromKnobs()
 {
     // Same seed => density/range/length/rest changes reshape the current idea instead of replacing it.
@@ -586,10 +607,11 @@ void BardbarianProcessor::rollDice()
     if (! inBar) diceContext (c, rng);
     const auto& sd = Generator::sagaDefaults (c.saga);
     if (! isLocked ("section")) T.section = rng.nextInt (Generator::sectionNames().size());
-    if (! isLocked ("mode"))   T.genMode = rng.nextFloat() < 0.55f ? GenMode::Arp : GenMode::Motif;
+    if (! isLocked ("mode"))   T.genMode = Generator::randomMode (rng);
     if (! isLocked ("style"))  T.genStyle = rng.nextInt (Generator::stylesFor (T.genMode).size());
     else                       T.genStyle = juce::jlimit (0, Generator::stylesFor (T.genMode).size() - 1, T.genStyle);
-    if (! isLocked ("mode") && ! isLocked ("style") && rng.nextFloat() < 0.4f) { T.genMode = sd.mode; T.genStyle = sd.style; }
+    if (! isLocked ("mode") && ! isLocked ("style") && rng.nextFloat() < 0.3f) { T.genMode = sd.mode; T.genStyle = sd.style; }
+    if (! inBar && T.genMode == GenMode::Theme) applyMoodContext (c, T.genStyle, rng);
     if (! isLocked ("density")) setParamValue (apvts, IDs::density, r (0.25f, 0.9f));
     if (! isLocked ("range"))   setParamValue (apvts, IDs::range, r (0.1f, 0.8f));
     if (! isLocked ("rest"))    setParamValue (apvts, IDs::rest, rng.nextFloat() < 0.5f ? 0.0f : r (0.05f, 0.4f));
@@ -610,6 +632,8 @@ void BardbarianProcessor::rollDice()
         if (rng.nextFloat() < 0.5f) { if (auto* p = findFactoryPreset (sd.preset)) applySynthPreset (*p); }
         else randomSynthPreset();
     }
+    diceHostedPreset = {};
+    if (! isLocked ("vstPreset") && T.hosted != nullptr && ! inBar) diceHostedPreset = randomHostedPreset();
 
     regenPending.store (false); // we regenerate right now
     if (inBar)
@@ -1049,7 +1073,7 @@ bool BardbarianProcessor::loadGeneratorTemplate (const juce::File& f)
                 setParamValue (apvts, p.getProperty ("id").toString(), (float) (double) p.getProperty ("value"));
 
     auto x = v.getChildWithName ("SETTINGS");
-    T.genMode = (GenMode) (int) x.getProperty ("genMode", (int) T.genMode);
+    T.genMode = genModeFromInt ((int) x.getProperty ("genMode", (int) T.genMode));
     T.genStyle = juce::jlimit (0, Generator::stylesFor (T.genMode).size() - 1, (int) x.getProperty ("genStyle", T.genStyle));
     T.section = juce::jlimit (0, Generator::sectionNames().size() - 1, (int) x.getProperty ("section", T.section));
     bassOn = x.getProperty ("bassOn", bassOn);
@@ -1133,7 +1157,7 @@ juce::ValueTree BardbarianProcessor::extraState() const
 
 void BardbarianProcessor::restoreExtraState (const juce::ValueTree& v)
 {
-    T.genMode = (GenMode) (int) v.getProperty ("genMode", 0);
+    T.genMode = genModeFromInt ((int) v.getProperty ("genMode", 0));
     T.genStyle = v.getProperty ("genStyle", 0);
     T.section = juce::jlimit (0, Generator::sectionNames().size() - 1, (int) v.getProperty ("section", (int) Generator::SectionVerse));
     T.seed = (juce::int64) v.getProperty ("seed", 1);
@@ -1333,9 +1357,10 @@ Clip BardbarianProcessor::makeRandomClip (const Clip& context, juce::Random& r, 
     {
         diceContext (ctx, r);
         if (! isLocked ("section")) g.section = r.nextInt (Generator::sectionNames().size());
-        if (! isLocked ("mode"))    g.mode = r.nextFloat() < 0.55f ? GenMode::Arp : GenMode::Motif;
+        if (! isLocked ("mode"))    g.mode = Generator::randomMode (r);
         if (! isLocked ("style"))   g.style = r.nextInt (Generator::stylesFor (g.mode).size());
         g.style = juce::jlimit (0, Generator::stylesFor (g.mode).size() - 1, g.style);
+        if (g.mode == GenMode::Theme) applyMoodContext (ctx, g.style, r);
         if (! isLocked ("density")) g.density = rr (0.25f, 0.9f);
         if (! isLocked ("range"))   g.range = rr (0.1f, 0.8f);
         if (! isLocked ("length"))  { static const int bars[] = { 2, 4, 4, 4, 8 }; g.lengthBars = bars[r.nextInt (5)]; }
@@ -1496,6 +1521,39 @@ bool BardbarianProcessor::loadHostedPlugin (const juce::PluginDescription& d, ju
     if (inst != nullptr) inst->releaseResources();
     sendChangeMessage();
     return true;
+}
+
+juce::String BardbarianProcessor::randomHostedPreset()
+{
+    auto* h = T.hosted.get();
+    if (h == nullptr) return {};
+    const int n = h->getNumPrograms();
+    if (n > 1)
+    {
+        const int k = HostedPresets::pickOther (n, h->getCurrentProgram(), rng);
+        {
+            const juce::ScopedLock sl (T.hostedLock);
+            h->setCurrentProgram (k);
+        }
+        sendChangeMessage();
+        const auto name = h->getProgramName (k).trim();
+        return name.isNotEmpty() ? name : "Program " + juce::String (k + 1);
+    }
+    const auto d = h->getPluginDescription();
+    const auto files = HostedPresets::find (d.manufacturerName, d.name, HostedPresets::standardRoots(), juce::File::isAbsolutePath (d.fileOrIdentifier) ? juce::File (d.fileOrIdentifier) : juce::File());
+    if (files.isEmpty()) return {};
+    const int k = HostedPresets::pickOther (files.size(), files.indexOf (lastHostedPresetFile), rng);
+    juce::MemoryBlock mb;
+    if (! files[k].loadFileAsData (mb)) return {};
+    bool ok = false;
+    {
+        const juce::ScopedLock sl (T.hostedLock);
+        ok = juce::VST3PluginFormat::setStateFromVSTPresetFile (h, mb);
+    }
+    if (! ok) return {};
+    lastHostedPresetFile = files[k];
+    sendChangeMessage();
+    return files[k].getFileNameWithoutExtension();
 }
 
 void BardbarianProcessor::unloadHostedPlugin()

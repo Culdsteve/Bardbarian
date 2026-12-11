@@ -23,7 +23,10 @@ struct Note
     }
 };
 
-enum class GenMode { Arp = 0, Motif = 1 };
+enum class GenMode { Arp = 0, Motif = 1, Theme = 2, Groove = 3, Phrase = 4 };
+constexpr int numGenModes = 5;
+/** Stored mode numbers (older files only know 0 / 1), clamped into range. */
+inline GenMode genModeFromInt (int m) { return (GenMode) (m < 0 || m >= numGenModes ? 0 : m); }
 
 /** A single-track polyphonic clip plus its musical context. */
 struct Clip

@@ -10,8 +10,8 @@ permissions:
   contents: write
 
 env:
-  APP_VERSION: "3.4.0"
-  RELEASE_TAG: "v3.4.0"
+  APP_VERSION: "3.5.0"
+  RELEASE_TAG: "v3.5.0"
   # builds upload straight to the release (no Actions artifact storage)
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}

@@ -32,7 +32,8 @@ private:
     juce::Label templateLabel { {}, "Instrument template:" };
     juce::ComboBox pluginBox;
     juce::TextButton scanBtn { "Scan / Manage VST3..." }, browseBtn { "Load .vst3 File..." }, loadBtn { "Load Selected" },
-                     editorBtn { "Open Plugin Editor" }, unloadBtn { "Use Built-in Synth" };
+                     editorBtn { "Open Plugin Editor" }, unloadBtn { "Use Built-in Synth" }, randomPresetBtn { "Random Preset" };
+    LockButton presetLock;   // closed: the big dice keeps the VST3's preset
     juce::Label status;
     juce::Rectangle<int> area;
     std::unique_ptr<juce::FileChooser> chooser;

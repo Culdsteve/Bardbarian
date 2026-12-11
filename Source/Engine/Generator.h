@@ -50,7 +50,14 @@ namespace Generator
 
     juce::StringArray arpStyles();
     juce::StringArray motifStyles();
+    /** Arp: arpeggio patterns; Motif: motif shapes; Theme: moods; Groove: riffs; Phrase: phrase forms. */
     juce::StringArray stylesFor (GenMode m);
+    /** "Arpeggio", "Motif", "Theme", "Groove", "Phrase" (index = GenMode). */
+    juce::StringArray modeNames();
+    /** The dice's pick among the five modes. */
+    GenMode randomMode (juce::Random&);
+    /** "Arp", "Motif", "Theme", "Groove", "Phrase". */
+    juce::String modeShortName (GenMode m);
 
     /** Deterministic for a given seed: raising density adds notes rather than reshuffling. */
     Clip generate (const Clip& context, const GenParams& p);

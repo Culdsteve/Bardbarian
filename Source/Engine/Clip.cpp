@@ -1,4 +1,5 @@
 #include "Clip.h"
+#include "ExtraModes.h"
 
 namespace arp
 {
@@ -114,7 +115,7 @@ Clip Clip::fromValueTree (const juce::ValueTree& v)
     c.lengthBeats = v.getProperty ("length", c.lengthBeats);
     c.grid = v.getProperty ("grid", c.grid);
     c.rootOctave = v.getProperty ("octave", c.rootOctave);
-    c.mode = (GenMode) (int) v.getProperty ("mode", 0);
+    c.mode = genModeFromInt ((int) v.getProperty ("mode", 0));
     c.style = v.getProperty ("style", 0);
     auto prog = juce::StringArray::fromTokens (v.getProperty ("prog", "0").toString(), ",", "");
     c.progression.clear();
@@ -296,8 +297,11 @@ juce::String exportBaseName (const Clip& c)
     static const char* sections[] = { "Intro", "Verse", "Pre-Chorus", "Chorus", "Bridge", "Breakdown",
                                       "Build-Up", "Climax", "Ending" };   // = Generator::sectionNames()
     const juce::String sec = c.section >= 0 && c.section < (int) std::size (sections) ? juce::String (" ") + sections[c.section] : juce::String();
+    // a Theme carries its mood after the song type: "... 72bpm Verse Relaxing - Name"
+    const auto moods = ExtraModes::moodNames();
+    const juce::String mood = c.mode == GenMode::Theme && c.style >= 0 && c.style < moods.size() ? " " + moods[c.style] : juce::String();
     return Theory::keyNames()[juce::jlimit (0, 11, c.key)] + " " + juce::String (c.scale().name) + " "
-           + juce::String ((int) std::round (c.bpm)) + "bpm" + sec + " - " + c.name;
+           + juce::String ((int) std::round (c.bpm)) + "bpm" + sec + mood + " - " + c.name;
 }
 
 Clip bassClip (const Clip& c)

@@ -2,6 +2,9 @@
 // Headless demo renderer: uses the exact Bardbarian engine (generator, names, hybrid synth,
 // FX chain, chord-play player and MP3 encoder) to produce the audio demos in docs/audio.
 #include "Engine/Generator.h"
+#include "Engine/ExtraModes.h"
+#include "Engine/HostedPresets.h"
+#include <array>
 #include "Engine/Transforms.h"
 #include "Engine/SynthPresets.h"
 #include "Engine/OfflineRenderer.h"
@@ -823,6 +826,176 @@ static int selfTest()
         check (std::all_of (none.begin(), none.end(), [] (int k) { return k < 0; }), "inversions: empty bar 1 changes nothing");
     }
 
+    // ---- Theme (moods), Groove, Phrase and the hosted-VST3 random preset
+    {
+        using namespace ExtraModes;
+        check (genModeFromInt (3) == GenMode::Groove && genModeFromInt (7) == GenMode::Arp && genModeFromInt (-1) == GenMode::Arp,
+               "modes: stored mode numbers load (unknown ones fall back to Arpeggio)");
+        check (Generator::modeNames().size() == numGenModes && Generator::stylesFor (GenMode::Theme) == moodNames()
+                   && Generator::stylesFor (GenMode::Groove).size() == (int) grooves().size()
+                   && Generator::stylesFor (GenMode::Phrase).size() == (int) phraseStyles().size(),
+               "modes: Arpeggio, Motif, Theme, Groove, Phrase; Theme's styles are the moods");
+        juce::Random dr (5);
+        std::set<int> seen;
+        for (int i = 0; i < 600; ++i) seen.insert ((int) Generator::randomMode (dr));
+        check (seen.size() == (size_t) numGenModes, "dice: picks every one of the five modes");
+
+        Clip base;
+        base.key = 2; base.scaleIndex = 1; base.bpm = 100; base.progression = { 0, 5, 3, 4 };
+        bool allOk = true, det = true;
+        for (auto m : { GenMode::Theme, GenMode::Groove, GenMode::Phrase })
+            for (int s = 0; s < Generator::stylesFor (m).size(); ++s)
+                for (int bars : { 1, 2, 4, 8 })
+                    for (juce::int64 seed : { 3, 77 })
+                    {
+                        GenParams g; g.mode = m; g.style = s; g.lengthBars = bars; g.seed = seed; g.density = 0.6f; g.range = 0.5f;
+                        auto c = Generator::generate (base, g);
+                        auto c2 = Generator::generate (base, g);
+                        det &= c.notes == c2.notes;
+                        bool ok = ! c.notes.empty() && c.mode == m;
+                        for (auto& n : c.notes) ok &= n.start >= -1.0e-9 && n.end() <= c.lengthBeats + 1.0e-6 && n.pitch >= 12 && n.pitch <= 120 && n.length > 0;
+                        if (! ok) std::cout << "        " << Generator::modeShortName (m) << " / " << Generator::stylesFor (m)[s] << " / " << bars << " bars failed\n";
+                        allOk &= ok;
+                    }
+        check (allOk, "Theme / Groove / Phrase: every style writes notes inside the clip at 1, 2, 4 and 8 bars");
+        check (det, "Theme / Groove / Phrase: deterministic for a seed");
+
+        bool ctxOk = true;
+        juce::Random mr (11);
+        for (int m = 0; m < (int) moods().size(); ++m)
+            for (int i = 0; i < 20; ++i)
+            {
+                auto x = moodContext (m, mr);
+                bool scaleOk = false;
+                for (auto* s : moods()[(size_t) m].scales) scaleOk |= juce::String (Theory::scales()[(size_t) x.scaleIndex].name) == s;
+                ctxOk &= scaleOk && x.bpm >= moods()[(size_t) m].bpmLo && x.bpm <= moods()[(size_t) m].bpmHi
+                         && ! Theory::parseProgression (x.progression).empty();
+            }
+        check (ctxOk, "moods: each suggests one of its own scales, a tempo in its range and a progression");
+        bool consonant = true;
+        for (int m = 0; m < (int) moods().size(); ++m)
+            for (int i = 0; i < 40; ++i)
+            {
+                auto x = moodContext (m, mr);
+                const auto& sc = Theory::scales()[(size_t) x.scaleIndex];
+                if (fifthAbove (sc, 0)) consonant &= progressionIsConsonant (sc, x.progression);
+            }
+        check (consonant, "moods: the suggested progression has no diminished chords in the suggested scale");
+        {
+            Clip t = base; t.mode = GenMode::Theme; t.style = (int) moods().size() - 1; t.name = "Hollow";
+            check (ClipIO::exportBaseName (t).endsWith (juce::String ("bpm") + (false ? "" : " Verse") + " " + moodNames()[t.style] + " - Hollow"),
+                   "export name: a Theme carries its mood after the song type");
+        }
+
+        // moods without chromatic colour stay in the scale
+        bool inScale = true;
+        int tested = 0;
+        for (int m = 0; m < (int) moods().size(); ++m)
+        {
+            const auto& f = moods()[(size_t) m];
+            if (f.chromatic > 0 || f.tritone > 0 || f.accomp == LowCluster || f.accomp == TritoneDrone) continue;
+            ++tested;
+            for (juce::int64 seed = 1; seed < 6; ++seed)
+            {
+                GenParams g; g.mode = GenMode::Theme; g.style = m; g.lengthBars = 4; g.seed = seed;
+                auto c = Generator::generate (base, g);
+                for (auto& n : c.notes) inScale &= Theory::isInScale (n.pitch, c.key, c.scale());
+            }
+        }
+        check (tested > 0 && inScale, "Theme: moods without chromatic colour stay in the scale");
+
+        // moods sound different: the brightest mood vs the darkest (average pitch, loudness, busyness)
+        auto stats = [&base] (int mood)
+        {
+            double pitch = 0, vel = 0; int n = 0;
+            for (juce::int64 seed = 1; seed <= 12; ++seed)
+            {
+                GenParams g; g.mode = GenMode::Theme; g.style = mood; g.lengthBars = 4; g.seed = seed; g.density = 0.6f;
+                for (auto& x : Generator::generate (base, g).notes) { pitch += x.pitch; vel += x.velocity; ++n; }
+            }
+            return std::array<double, 3> { pitch / juce::jmax (1, n), vel / juce::jmax (1, n), (double) n };
+        };
+        const int hi = moodNames().indexOf ("Happy") >= 0 ? moodNames().indexOf ("Happy") : moodNames().indexOf ("Battle");
+        const int lo = moodNames().indexOf ("Sad") >= 0 ? moodNames().indexOf ("Sad") : moodNames().indexOf ("Respite");
+        const auto a1 = stats (hi), a2 = stats (lo);
+        const bool byPitch = moodNames().contains ("Happy");   // Battle sits low on its ostinato: louder and busier, not higher
+        check ((! byPitch || a1[0] > a2[0]) && a1[1] > a2[1] && a1[2] > a2[2],
+               (juce::String ("Theme: ") + moodNames()[hi] + (byPitch ? " is higher, louder and busier than " : " is louder and busier than ")
+                + moodNames()[lo]).toRawUTF8());
+
+        // a groove repeats bar after bar on its chord roots (density 1 keeps every hit)
+        bool periodic = true, onRoot = true;
+        for (int s = 0; s < (int) grooves().size(); ++s)
+        {
+            GenParams g; g.mode = GenMode::Groove; g.style = s; g.lengthBars = 4; g.seed = 9; g.density = 1.0f; g.range = 0.2f;
+            Clip same = base; same.progression = { 0 };
+            auto c = Generator::generate (same, g);
+            const double bpb = c.beatsPerBar();
+            std::vector<std::pair<double, int>> b0, b1;
+            for (auto& n : c.notes)
+            {
+                if (n.start < bpb - 1.0e-9) b0.push_back ({ n.start, n.pitch });
+                else if (n.start < 2 * bpb - 1.0e-9) b1.push_back ({ n.start - bpb, n.pitch });
+            }
+            std::sort (b0.begin(), b0.end()); std::sort (b1.begin(), b1.end());
+            periodic &= b0 == b1 && ! b0.empty();
+            auto c2 = Generator::generate (base, g);
+            for (int bar = 0; bar < c2.numBars(); ++bar)
+            {
+                int first = -1;
+                for (auto& n : c2.notes) if (std::abs (n.start - bar * bpb) < 1.0e-6) { first = n.pitch; break; }
+                const int rootPc = (c2.key + c2.scale().steps[(size_t) (c2.progression[(size_t) bar % c2.progression.size()] % (int) c2.scale().steps.size())]) % 12;
+                onRoot &= first >= 0 && (first % 12) == rootPc;
+            }
+        }
+        check (periodic, "Groove: the riff repeats bar after bar");
+        check (onRoot, "Groove: every bar starts on its chord's root");
+
+        // a phrase ends on a held chord tone (a cadence)
+        bool cadence = true;
+        for (int s = 0; s < (int) phraseStyles().size(); ++s)
+        {
+            const auto acc = phraseStyles()[(size_t) s].feel.accomp;
+            if (acc != NoAccomp && acc != Pad && acc != OpenFifth) continue;
+            for (juce::int64 seed = 1; seed < 5; ++seed)
+            {
+                GenParams g; g.mode = GenMode::Phrase; g.style = s; g.lengthBars = 4; g.seed = seed; g.density = 0.5f;
+                auto c = Generator::generate (base, g);
+                const Note* last = nullptr;
+                for (auto& n : c.notes) if (last == nullptr || n.start > last->start + 1.0e-9 || (std::abs (n.start - last->start) < 1.0e-9 && n.pitch > last->pitch)) last = &n;
+                const auto chord = Theory::diatonicChord (c.scale(), c.degreeAtBeat (last->start + 1.0e-4), false);
+                bool tone = false;
+                for (auto iv : chord) tone |= ((c.rootMidi() + iv) % 12 + 12) % 12 == last->pitch % 12;
+                cadence &= tone && last->length >= 0.5;
+            }
+        }
+        check (cadence, "Phrase: ends on a held chord tone (a cadence)");
+
+        // random preset: folders and picking
+        auto root = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vst3-presets-selftest");
+        root.deleteRecursively();
+        for (auto* p : { "Vendor Inc/My Synth/Bank A/a.vstpreset", "Vendor Inc/My Synth/b.vstpreset", "Other Co/My Synth/c.vstpreset",
+                         "Vendor Inc/Other Synth/d.vstpreset", "Vendor Inc/My Synth/readme.txt" })
+        {
+            auto f = root.getChildFile (p);
+            f.getParentDirectory().createDirectory();
+            f.replaceWithText ("x");
+        }
+        auto names = [] (const juce::Array<juce::File>& fs) { juce::StringArray s; for (auto& f : fs) s.add (f.getFileName()); s.sort (true); return s.joinIntoString (","); };
+        check (names (HostedPresets::find ("Vendor Inc", "My Synth", { root })) == "a.vstpreset,b.vstpreset",
+               "random preset: finds <vendor>/<plugin> .vstpreset files (sub-folders too, nothing else)");
+        check (names (HostedPresets::find ("Somebody", "my-synth", { root })) == "a.vstpreset,b.vstpreset,c.vstpreset",
+               "random preset: plugin folder matched loosely when the vendor folder differs");
+        check (HostedPresets::find ("Vendor Inc", "Missing", { root }).isEmpty(), "random preset: no folder, no presets");
+        root.deleteRecursively();
+        juce::Random pr (3);
+        std::set<int> got;
+        bool never = true;
+        for (int i = 0; i < 300; ++i) { const int k = HostedPresets::pickOther (5, 2, pr); never &= k != 2 && k >= 0 && k < 5; got.insert (k); }
+        check (never && got.size() == 4 && HostedPresets::pickOther (1, 0, pr) == 0 && HostedPresets::pickOther (0, 0, pr) == -1,
+               "random preset: always a different program, every other one reachable");
+    }
+
     std::cout << (failures == 0 ? "All self-tests passed\n" : "Self-tests FAILED\n");
     return failures == 0 ? 0 : 1;
 }
@@ -909,7 +1082,7 @@ int main (int argc, char** argv)
                   << clip.name << "\", " << audio.getNumSamples() / sr << " s)\n";
         index << "| " << num << " | **" << clip.name << "** | [" << d.title << "](docs/audio/" << fileName << ") · [MIDI](docs/audio/"
               << f.withFileExtension ("mid").getFileName() << ") | " << Generator::sectionNames()[d.section] << " | " << presetName << " | "
-              << (gp.mode == GenMode::Arp ? "Arp" : "Motif") << " / " << Generator::stylesFor (gp.mode)[gp.style]
+              << Generator::modeShortName (gp.mode) << " / " << Generator::stylesFor (gp.mode)[gp.style]
               << (d.chord ? juce::String (" (chord: ") + d.chord + ")" : juce::String())
               << " | " << Theory::keyNames()[clip.key] << " " << Theory::scales()[(size_t) clip.scaleIndex].name << ", " << Theory::timeSigName (clip.sig)
               << " | " << (int) clip.bpm << " | " << d.feature << " |\n";
@@ -944,7 +1117,12 @@ int main (int argc, char** argv)
     if (forge.size() == 3) ++num;
 
     // ---- 3.3: battle drums on every saga (with bass), and a bar-select variation
-    struct DrumDemo { const char* title; int saga; int section; juce::int64 seed; int barVar; const char* mixer; const char* feature; };
+    struct DrumDemo
+    {
+        const char* title; int saga; int section; juce::int64 seed; int barVar; const char* mixer; const char* feature;
+        // 3.5: another mode (Theme mood / Groove / Phrase) and instrument than the saga's
+        GenMode mode = GenMode::Arp; const char* style = nullptr; const char* preset = nullptr; int key = -1;
+    };
     const std::vector<DrumDemo> drumDemos {
         { "Forge March + drums: Chorus",      0, Generator::SectionChorus,    1301, -1, "Battle Master", "Drums: war march (gran cassa + tenor drum on 3+3+2+2+2, snare pick-ups, anvil) + Chorus snares and cymbals, + Bass" },
         { "Wheel of Toil + drums: Verse",     1, Generator::SectionVerse,     1302, -1, "Battle Master", "Drums: driving anvil ostinato over gran cassa, + Bass" },
@@ -955,6 +1133,17 @@ int main (int argc, char** argv)
         { "Hyborian Battle + drums: Climax",  6, Generator::SectionClimax,    1307, -1, "Battle Master", "Drums: taiko toms on the melody, accented snares, Climax everything, + Bass" },
         { "Bar select: bar 3 re-rolled",      0, Generator::SectionVerse,     1308,  2, "Battle Master", "Bar select: the Forge March Verse with only bar 3 re-generated by the dice (melody, bass and drums); bars 1, 2, 4 unchanged" },
         { "Inversion button",                 3, Generator::SectionVerse,     1309, -2, "Battle Master", "Inversion: the Steel Fanfare Verse as generated, then after the Inversion button (bar 1's figure on every chord in random inversions), + Bass + Drums" },
+        // ---- 3.5: Theme moods, a Groove and a Phrase
+        { "Theme: Battle",                    3, Generator::SectionVerse,     1501, -1, "Battle Master", "Theme mode, mood Battle: a fanfare theme climbing in fourths and fifths on dotted martial rhythms over a driving ostinato, + Bass + Drums",
+          GenMode::Theme, "Battle", "Steel & Thunder", 4 },
+        { "Theme: Respite",                   4, Generator::SectionVerse,     1502, -1, "Thunder Hall",  "Theme mode, mood Respite: a campfire rest, slow, legato and stepwise over a warm chord, + Bass + Drums",
+          GenMode::Theme, "Respite", "Oboe & Strings", 2 },
+        { "Theme: Noble",                     3, Generator::SectionVerse,     1503, -1, "Thunder Hall",  "Theme mode, mood Noble: stately long notes and dotted steps arching upward over horn fifths, + Bass + Drums",
+          GenMode::Theme, "Noble", "Horn Section", 7 },
+        { "Groove: Gallop Groove",            1, Generator::SectionVerse,     1504, -1, "Battle Master", "Groove mode: the cavalry gallop riff on each chord's root with a fill into bar 4, + Bass + Drums",
+          GenMode::Groove, "Gallop Groove", "Low Strings Ostinato", 9 },
+        { "Phrase: Herald's Call",            3, Generator::SectionVerse,     1505, -1, "Battle Master", "Phrase mode: herald lines that climb to the fifth, the last one to the octave, + Bass + Drums",
+          GenMode::Phrase, "Herald's Call", "Steel Trumpets", 7 },
     };
     for (auto& d : drumDemos)
     {
@@ -963,6 +1152,21 @@ int main (int argc, char** argv)
         Generator::applySaga (ctx, d.saga);
         GenParams gp;
         gp.mode = sd.mode; gp.style = sd.style; gp.density = sd.density; gp.range = 0.4f; gp.lengthBars = 4; gp.seed = d.seed; gp.section = d.section;
+        if (d.style != nullptr)
+        {
+            gp.mode = d.mode;
+            gp.style = juce::jmax (0, Generator::stylesFor (d.mode).indexOf (d.style));
+            gp.density = 0.6f;
+            if (d.key >= 0) ctx.key = d.key;
+            if (d.mode == GenMode::Theme)
+            {
+                juce::Random r (d.seed);
+                const auto mc = ExtraModes::moodContext (gp.style, r);
+                ctx.scaleIndex = mc.scaleIndex;
+                ctx.bpm = mc.bpm;
+                ctx.progression = Generator::sectionProgression (Theory::parseProgression (mc.progression), ctx.section);
+            }
+        }
         auto clip = Generator::generate (ctx, gp);
         if (d.section != Generator::SectionEnding) Generator::applyLoopEnd (clip, 0.125 * clip.beatsPerBar());
         clip.bass = Generator::makeBass (clip);
@@ -997,8 +1201,9 @@ int main (int argc, char** argv)
         auto baked = OfflineRenderer::bake (clip, ArpPlayer::Settings(), passes);
 
         auto sp = defaultsOf (SynthParams::descriptors());
-        applyValues (sp, SynthParams::descriptors(), presetByName (sd.preset).values);
-        const auto& rp = presetByName (sd.preset);
+        const char* presetUsed = d.preset != nullptr ? d.preset : sd.preset;
+        applyValues (sp, SynthParams::descriptors(), presetByName (presetUsed).values);
+        const auto& rp = presetByName (presetUsed);
         auto fp = defaultsOf (FxParams::descriptors());
         const auto& eq = FxChain::eqPresets()[(size_t) FxChain::eqPresetForCategory (rp.category)];
         fp.eqLowCut = eq.lowCut; fp.eqLowGain = eq.lowGain; fp.eqMidFreq = eq.midFreq; fp.eqMidGain = eq.midGain;
@@ -1025,8 +1230,8 @@ int main (int argc, char** argv)
         for (auto& mf : midiFiles)
             index << " · [" << (mf.getFileName().endsWith ("-Drums.mid") ? "Drums MIDI" : mf.getFileName().endsWith ("-Bass.mid") ? "Bass MIDI" : "MIDI")
                   << "](docs/audio/" << mf.getFileName() << ")";
-        index << " | " << Generator::sectionNames()[d.section] << " | " << sd.preset << " | "
-              << (gp.mode == GenMode::Arp ? "Arp" : "Motif") << " / " << Generator::stylesFor (gp.mode)[gp.style]
+        index << " | " << Generator::sectionNames()[d.section] << " | " << presetUsed << " | "
+              << Generator::modeShortName (gp.mode) << " / " << Generator::stylesFor (gp.mode)[gp.style]
               << " | " << Theory::keyNames()[clip.key] << " " << Theory::scales()[(size_t) clip.scaleIndex].name << ", " << Theory::timeSigName (clip.sig)
               << " | " << (int) clip.bpm << " | " << d.feature << " |\n";
         ++num;

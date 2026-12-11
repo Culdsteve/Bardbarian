@@ -1,5 +1,6 @@
 #include "Generator.h"
 #include "NameGenerator.h"
+#include "ExtraModes.h"
 #include "Composer.h"
 #include "OrchestraEngine.h"
 
@@ -100,7 +101,27 @@ juce::StringArray motifStyles()
              "Love Theme", "Battle Cry" };
 }
 
-juce::StringArray stylesFor (GenMode m) { return m == GenMode::Arp ? arpStyles() : motifStyles(); }
+juce::StringArray stylesFor (GenMode m)
+{
+    switch (m)
+    {
+        case GenMode::Arp:    return arpStyles();
+        case GenMode::Motif:  return motifStyles();
+        case GenMode::Theme:  return ExtraModes::moodNames();
+        case GenMode::Groove: return ExtraModes::grooveNames();
+        case GenMode::Phrase: return ExtraModes::phraseNames();
+    }
+    return arpStyles();
+}
+
+GenMode randomMode (juce::Random& r)
+{
+    const float x = r.nextFloat();   // arps stay the most common, then motif / theme / phrase / groove
+    return x < 0.36f ? GenMode::Arp : x < 0.56f ? GenMode::Motif : x < 0.74f ? GenMode::Theme : x < 0.88f ? GenMode::Phrase : GenMode::Groove;
+}
+
+juce::StringArray modeNames() { return { "Arpeggio", "Motif", "Theme", "Groove", "Phrase" }; }
+juce::String modeShortName (GenMode m) { return juce::StringArray { "Arp", "Motif", "Theme", "Groove", "Phrase" }[(int) m]; }
 
 int rangeOctaves (float r) { return juce::jlimit (1, 4, 1 + (int) std::round (juce::jlimit (0.0f, 1.0f, r) * 3.0f)); }
 
@@ -783,8 +804,14 @@ Clip generate (const Clip& context, const GenParams& p)
     q.density = juce::jlimit (0.05f, 1.0f, p.density * densityMul[sec] + (sec == SectionClimax ? 0.15f : 0.0f));
     q.range = juce::jlimit (0.0f, 1.0f, p.range + rangeAdd[sec]);
 
-    if (q.mode == GenMode::Arp) writeArp (c, q);
-    else writeMotif (c, q);
+    switch (q.mode)
+    {
+        case GenMode::Arp:    writeArp (c, q); break;
+        case GenMode::Motif:  writeMotif (c, q); break;
+        case GenMode::Theme:  ExtraModes::writeTheme (c, q); break;
+        case GenMode::Groove: ExtraModes::writeGroove (c, q); break;
+        case GenMode::Phrase: ExtraModes::writePhrase (c, q); break;
+    }
 
     c.clampToLength();
     shapeSection (c, q);
