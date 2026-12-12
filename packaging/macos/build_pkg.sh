@@ -8,6 +8,7 @@
 #   MACOS_DEV_ID_INSTALLER  "Developer ID Installer: Name (TEAMID)"
 #   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD   -> notarytool + stapler
 set -euo pipefail
+# macOS ships bash 3.2, where "${arr[@]}" of an empty array trips set -u; hence ${arr[@]+"${arr[@]}"} below.
 
 ART="${1:?artefacts dir}"
 VERSION="${2:?version}"
@@ -29,7 +30,7 @@ else
   echo "::warning::MACOS_DEV_ID_APP not set - bundles are ad-hoc signed only"
 fi
 for b in "$STAGE/vst3/$NAME.vst3" "$STAGE/au/$NAME.component" "$STAGE/app/$NAME.app"; do
-  codesign --force --deep --sign "$SIGN_ID" "${SIGN_OPTS[@]}" "$b"
+  codesign --force --deep --sign "$SIGN_ID" ${SIGN_OPTS[@]+"${SIGN_OPTS[@]}"} "$b"
   codesign --verify --deep --strict "$b"
 done
 
@@ -69,7 +70,7 @@ EOF
 
 PB_SIGN=()
 if [ -n "${MACOS_DEV_ID_INSTALLER:-}" ]; then PB_SIGN=(--sign "$MACOS_DEV_ID_INSTALLER" --timestamp); fi
-productbuild --distribution "$STAGE/distribution.xml" --package-path "$STAGE/pkgs" "${PB_SIGN[@]}" "$OUT_PKG"
+productbuild --distribution "$STAGE/distribution.xml" --package-path "$STAGE/pkgs" ${PB_SIGN[@]+"${PB_SIGN[@]}"} "$OUT_PKG"
 
 if [ -n "${MACOS_DEV_ID_INSTALLER:-}" ] && [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ]; then
   xcrun notarytool submit "$OUT_PKG" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
