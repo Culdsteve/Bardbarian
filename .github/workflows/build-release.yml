@@ -148,14 +148,34 @@ jobs:
   # ---------------------------------------------------------------------------
   macos:
     needs: prepare
-    runs-on: macos-14
+    # macos-14 resolves to an unavailable runner configuration ("macos-14-arm64-us-xl") on this
+    # account, which cancelled every macOS job; macos-15 runs.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Configure & build (Universal arm64 + x86_64)
         run: |
-          cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DBARD_BUILD_RENDER_TOOL=ON
           cmake --build build --config Release --parallel 4 -- -quiet
-          lipo -info "build/Bardbarian_artefacts/Release/VST3/Bardbarian.vst3/Contents/MacOS/Bardbarian"
+          for b in "Standalone/Bardbarian.app/Contents/MacOS/Bardbarian" "VST3/Bardbarian.vst3/Contents/MacOS/Bardbarian" \
+                   "AU/Bardbarian.component/Contents/MacOS/Bardbarian"; do
+            lipo -info "build/Bardbarian_artefacts/Release/$b"
+          done
+      - name: Engine self-test
+        run: build/BardbarianRender_artefacts/Release/BardbarianRender --selftest
+      - name: Validate the Audio Unit (auval)
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build/Bardbarian_artefacts/Release/AU/Bardbarian.component ~/Library/Audio/Plug-Ins/Components/
+          codesign --force --deep --sign - ~/Library/Audio/Plug-Ins/Components/Bardbarian.component
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          auval -a | grep -i bdb || true
+          auval -strict -v aumu Bdb2 Bdba
+      - name: Smoke test - start the app and capture its window
+        run: |
+          BARD_SNAPSHOT="$PWD/Bardbarian-macOS-screenshot.png" BARD_MOOD=1 \
+            perl -e 'alarm 120; exec @ARGV' build/Bardbarian_artefacts/Release/Standalone/Bardbarian.app/Contents/MacOS/Bardbarian || true
+          ls -la Bardbarian-macOS-screenshot.png
       - name: Import Developer ID certificates
         id: cert
         env:
@@ -193,7 +213,7 @@ jobs:
           bash packaging/macos/build_pkg.sh build/Bardbarian_artefacts/Release "$APP_VERSION" \
                "dist/Bardbarian-${APP_VERSION}-macOS-Universal${SUFFIX}.pkg" extras
       - name: Upload to the release
-        run: gh release upload "$RELEASE_TAG" dist/*.pkg --clobber
+        run: gh release upload "$RELEASE_TAG" dist/*.pkg Bardbarian-macOS-screenshot.png --clobber
 
   # ---------------------------------------------------------------------------
   release:

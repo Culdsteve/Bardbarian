@@ -98,7 +98,14 @@ InstrumentPanel::InstrumentPanel (BardbarianProcessor& p) : proc (p)
     browseBtn.onClick = [this]
     {
         chooser = std::make_unique<juce::FileChooser> ("Load a VST3 instrument",
-            juce::File ("C:\\Program Files\\Common Files\\VST3"), "*.vst3");
+           #if JUCE_MAC
+            juce::File ("/Library/Audio/Plug-Ins/VST3"),
+           #elif JUCE_WINDOWS
+            juce::File ("C:\\Program Files\\Common Files\\VST3"),
+           #else
+            juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile (".vst3"),
+           #endif
+            "*.vst3");
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                                   | juce::FileBrowserComponent::canSelectDirectories,
             [this] (const juce::FileChooser& fc)

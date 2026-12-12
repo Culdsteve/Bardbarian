@@ -2,9 +2,12 @@
 
 **Epic barbarian arp & motif generator.** Bardbarian 3 is a Windows VST3 instrument and standalone app, and the *Arpventcha Bardbarian edition*. It has Arpventcha's whole workflow: generator with song sections, piano roll, chord-play, recording, a playable Patterns chain, VST3 hosting, Mixer and Batch export. All of it now drives Bardbarian's sample-free orchestra: **thunderous brass and horn sections, timpani, strings and choir** for epic and battle music.
 
-### ⬇️ [Download for Windows (installer)](https://github.com/Culdsteve/Bardbarian/releases/download/v3.5.0/Bardbarian-3.5.0-Windows-x64-Setup-unsigned.exe) · [portable zip](https://github.com/Culdsteve/Bardbarian/releases/download/v3.5.0/Bardbarian-3.5.0-Windows-x64-Portable.zip) · [all downloads](https://github.com/Culdsteve/Bardbarian/releases/tag/v3.5.0)
+### ⬇️ [Download for Windows (installer)](https://github.com/Culdsteve/Bardbarian/releases/download/v3.5.0/Bardbarian-3.5.0-Windows-x64-Setup-unsigned.exe) · [portable zip](https://github.com/Culdsteve/Bardbarian/releases/download/v3.5.0/Bardbarian-3.5.0-Windows-x64-Portable.zip)
+### 🍎 [Download for macOS (Universal: Apple silicon + Intel, VST3 / AU / app)](https://github.com/Culdsteve/Bardbarian/releases/download/v3.5.0/Bardbarian-3.5.0-macOS-Universal-unsigned.pkg) · [all downloads](https://github.com/Culdsteve/Bardbarian/releases/tag/v3.5.0)
 
 The installer puts `Bardbarian.vst3` in `C:\Program Files\Common Files\VST3\` and adds the standalone app to the Start menu. It is not code-signed, so if SmartScreen warns, choose *More info → Run anyway*. The 3.5 update prompt is in [PROMPT.md](PROMPT.md) (3.4: [docs/PROMPT-3.4.md](docs/PROMPT-3.4.md), 3.3: [docs/PROMPT-3.3.md](docs/PROMPT-3.3.md), 3.2: [docs/PROMPT-3.2.md](docs/PROMPT-3.2.md), 3.1: [docs/PROMPT-3.1.md](docs/PROMPT-3.1.md), 3.0: [docs/PROMPT-3.0.md](docs/PROMPT-3.0.md)), and quick-start notes are in [packaging/README-Windows.txt](packaging/README-Windows.txt).
+
+**macOS:** the `.pkg` installs `Bardbarian.vst3` to `/Library/Audio/Plug-Ins/VST3`, `Bardbarian.component` (Audio Unit) to `/Library/Audio/Plug-Ins/Components`, the app to `/Applications` and the demo MIDI to `/Users/Shared/Bardbarian`. It runs natively on Apple silicon and Intel Macs, macOS 10.13 or later. It is not notarized, so the first time macOS says it "cannot verify" it: right-click (Control-click) the `.pkg` and choose *Open*, or open *System Settings → Privacy & Security* and click *Open Anyway*.
 
 ![Bardbarian 3.4, Bronze Age theme](docs/img/tab0.png)
 

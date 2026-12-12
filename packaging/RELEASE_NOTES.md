@@ -29,11 +29,12 @@ New in 3.1:
 |---|---|
 | `Bardbarian-3.5.0-Windows-x64-Setup*.exe` | **Windows installer:** VST3, standalone app, demo MIDI |
 | `Bardbarian-3.5.0-Windows-x64-Portable.zip` | Windows without an installer: copy `Bardbarian.vst3` to `C:\Program Files\Common Files\VST3\` |
+| `Bardbarian-3.5.0-macOS-Universal*.pkg` | **macOS installer** (Apple silicon + Intel): VST3, Audio Unit, standalone app, demo MIDI |
 | `Bardbarian-3.5.0-Linux-x64.tar.gz` | Linux: VST3, standalone app, demo MIDI, `install.sh` |
 | `01`–`27` `*.mp3` | **Audio examples:** song sections, a chained pattern, every saga with battle drums, a bar-select variation, the Inversion button, the Battle / Respite / Noble themes, a Groove and a Phrase |
 | `01`–`27` `*.mid` | The same demos as MIDI (`-Bass.mid` / `-Drums.mid`: their bass and drum tracks) |
 | `SHA256SUMS.txt` | Checksums |
 
-Files ending in **`-unsigned`** were built without code-signing certificates. If SmartScreen warns, choose *More info → Run anyway*.
+Files ending in **`-unsigned`** were built without code-signing certificates. If SmartScreen warns, choose *More info → Run anyway*. On a Mac, right-click the `.pkg` and choose *Open*, or use *System Settings → Privacy & Security → Open Anyway*.
 
 Update prompt: [PROMPT.md](https://github.com/Culdsteve/Bardbarian/blob/v3.5.0/PROMPT.md).
