@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5a1a12"/><stop offset="1" stop-color="#1a1210"/></linearGradient>
+    <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd27a"/><stop offset="1" stop-color="#b5762c"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#g)"/>
+  <!-- horns -->
+  <path d="M168 250 C110 240 78 190 86 112 C112 170 150 196 196 206 Z" fill="#efe4cf"/>
+  <path d="M344 250 C402 240 434 190 426 112 C400 170 362 196 316 206 Z" fill="#efe4cf"/>
+  <!-- helm -->
+  <path d="M146 300 C146 200 196 150 256 150 C316 150 366 200 366 300 Z" fill="url(#b)"/>
+  <rect x="136" y="290" width="240" height="34" rx="10" fill="#c9892f"/>
+  <path d="M240 300 h32 v96 l-16 22 l-16 -22 Z" fill="#c9892f"/>
+  <path d="M256 162 v128" stroke="#8a5420" stroke-width="10"/>
+  <g fill="#8a5420"><circle cx="166" cy="307" r="7"/><circle cx="206" cy="307" r="7"/><circle cx="306" cy="307" r="7"/><circle cx="346" cy="307" r="7"/></g>
+  <!-- eye shadows -->
+  <path d="M170 324 h62 c-4 26 -24 36 -48 32 Z M342 324 h-62 c4 26 24 36 48 32 Z" fill="#2a1408"/>
+</svg>
