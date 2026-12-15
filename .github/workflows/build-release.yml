@@ -2,7 +2,8 @@ name: Build, test, render demos and release
 
 on:
   push:
-    branches: ["main", "claude/**"]
+    # the web branch only builds the web version (web.yml), not a release
+    branches: ["main", "claude/**", "!claude/bardbarian-web"]
     tags: ["v*"]
   workflow_dispatch:
 

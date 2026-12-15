@@ -11,6 +11,12 @@ The installer puts `Bardbarian.vst3` in `C:\Program Files\Common Files\VST3\` an
 
 ![Bardbarian 3.4, Bronze Age theme](docs/img/tab0.png)
 
+## Bardbarian Web
+
+Bardbarian also runs in the browser, on a phone or a computer: https://culdsteve.github.io/Bardbarian/
+(the same engine compiled to WebAssembly, with a counter melody, Song mode, 152 orchestral presets and
+share by text message). See [Web/README.md](Web/README.md).
+
 ## What's new in 3.5
 
 - **Three new generator modes** in the mode dropdown: **Arpeggio, Motif, Theme, Groove, Phrase**.

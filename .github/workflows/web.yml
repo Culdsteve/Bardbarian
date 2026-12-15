@@ -1,0 +1,43 @@
+name: Bardbarian Web (GitHub Pages)
+
+# Builds the engine as WebAssembly (Web/build.sh) and publishes Web/site to the gh-pages branch:
+# https://culdsteve.github.io/Bardbarian/
+on:
+  push:
+    branches: [ main, master, 'claude/**' ]
+    paths: [ 'Web/**', 'Source/Engine/**', 'ThirdParty/shine/**', '.github/workflows/web.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: web-pages
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Emscripten
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
+          "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
+
+      - name: Build
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          bash Web/build.sh
+          echo "$GITHUB_SHA" > Web/site/version.txt
+
+      - name: Publish to GitHub Pages (gh-pages branch)
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: Web/site
+          publish_branch: gh-pages
+          force_orphan: true
+          commit_message: Bardbarian Web

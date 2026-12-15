@@ -7,3 +7,4 @@ stage/
 *.mp3
 !docs/audio/*.mp3
 .DS_Store
+Web/site/
